@@ -582,7 +582,8 @@ async function routeApi(request, env, url, user) {
     const { results } = await db.prepare(
       `SELECT s.*, (SELECT temp FROM readings WHERE sensor_id = s.id ORDER BY ts DESC LIMIT 1) AS last_temp,
               (SELECT ts FROM readings WHERE sensor_id = s.id ORDER BY ts DESC LIMIT 1) AS last_ts
-       FROM sensors s ORDER BY s.label`).all();
+       FROM sensors s
+       ORDER BY (s.id = '${STATION_SENSOR}'), CASE s.role WHEN 'air' THEN 0 WHEN 'floor' THEN 1 ELSE 2 END, s.label`).all();
     const hb = await db.prepare(`SELECT value FROM meta WHERE key = 'device_heartbeat'`).first();
     return json({ sensors: results.map((s) => ({ ...s, last_temp: s.last_temp === null ? null : s.last_temp + s.offset_c })),
       device: hb ? JSON.parse(hb.value) : null });
@@ -798,7 +799,8 @@ async function runStatus(db, run, withSeries) {
   const ids = JSON.parse(run.sensor_ids);
   const end = run.ended_at || new Date().toISOString();
   const { results: sensors } = await db.prepare(
-    `SELECT * FROM sensors WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+    `SELECT * FROM sensors WHERE id IN (${ids.map(() => '?').join(',')})
+     ORDER BY (id = '${STATION_SENSOR}'), CASE role WHEN 'air' THEN 0 WHEN 'floor' THEN 1 ELSE 2 END, label`).bind(...ids).all();
   const out = [];
   for (const s of sensors) {
     const { results } = await db.prepare(

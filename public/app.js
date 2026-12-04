@@ -151,12 +151,13 @@ async function sendLabel(pourId, info) {
 // ===================================================================
 // Kötés
 // ===================================================================
+const ROLE_HU = { air: 'levegő', floor: 'padló', specimen: 'próbatest' };
 async function loadSensors() {
   const { sensors, device } = await api('/api/sensors');
   state.sensors = sensors;
   $('#sensor-cards').innerHTML = sensors.filter((s) => s.active).map((s) => {
     const stale = !s.last_ts || Date.now() - Date.parse(s.last_ts) > 20 * 60000;
-    return `<div class="sensor"><div class="l">${esc(s.label)} · ${s.role === 'air' ? 'levegő' : 'próbatest'}</div>
+    return `<div class="sensor"><div class="l">${esc(s.label)} · ${ROLE_HU[s.role] || s.role}</div>
       <div class="t">${s.last_temp === null ? '–' : fmt(s.last_temp, 1) + ' °C'}</div>
       <div class="l ${stale ? 'neg' : ''}">${s.last_ts ? ago(s.last_ts) : 'nincs adat'}</div></div>`;
   }).join('') || '<p class="muted">Még nem jött adat a Pi-ről.</p>';
@@ -173,7 +174,7 @@ async function loadSensors() {
     </form>`).join('');
 
   $('#run-sensors').innerHTML = sensors.filter((s) => s.active).map((s) =>
-    `<label class="check"><input type="checkbox" name="sensor_ids" value="${esc(s.id)}" checked> ${esc(s.label)}${s.role === 'air' ? ' (levegő)' : ''}</label>`).join('');
+    `<label class="check"><input type="checkbox" name="sensor_ids" value="${esc(s.id)}" checked> ${esc(s.label)}${s.role !== 'specimen' ? ` (${ROLE_HU[s.role]})` : ''}</label>`).join('');
   return device;
 }
 $('#sensor-settings').addEventListener('submit', async (e) => {
@@ -348,8 +349,8 @@ function runHtml(r) {
       <span>Egyenértékű kor: <b>${fmt(r.eq_age_h, 1)} / ${fmt(r.target_te_h, 0)} óra</b></span>
       <span>Hátra: <b>${left}</b></span>
       <span>Döntő szenzor: <b>${gov ? esc(gov.label) : '–'}</b></span>
-      ${r.sensors.map((s) => s.role === 'air'
-        ? `<span>${esc(s.label)} (levegő): <b>${fmt(s.last_temp, 1)} °C</b> · min. ${fmt(s.min_temp, 1)} °C</span>`
+      ${r.sensors.map((s) => s.role !== 'specimen'
+        ? `<span>${esc(s.label)} (${ROLE_HU[s.role] || s.role}): <b>${fmt(s.last_temp, 1)} °C</b> · min. ${fmt(s.min_temp, 1)} °C</span>`
         : `<span>${esc(s.label)}: <b>${fmt(s.last_temp, 1)} °C</b> · ${fmt(s.eq_age_h, 1)} ó · NS ${fmt(s.nurse_saul, 0)} °C·h</span>`).join('')}
     </div>`}
     ${r.air_fallback ? '<p class="small muted">Nincs próbatest-szenzor, ezért a doboz leghidegebb levegő-szenzora dönt. A beton a levegőnél lassabban melegszik, ezért ez becslés.</p>' : ''}
@@ -471,8 +472,8 @@ function curingChartDetail(canvas, r) {
   r.sensors.forEach((s, i) => {
     const col = s.color || SENSOR_COLORS[i % SENSOR_COLORS.length];
     const pts = (s.series || []).map((p) => ({ x: hx(p.ts), y: p.temp }));
-    tempDs.push({ label: s.role === 'air' ? `${s.label} (levegő)` : s.label, data: smooth(pts), borderColor: col, backgroundColor: col,
-      borderWidth: 2, pointRadius: 0, cubicInterpolationMode: 'monotone', borderDash: s.role === 'air' ? [6, 4] : [] });
+    tempDs.push({ label: s.role !== 'specimen' ? `${s.label} (${ROLE_HU[s.role] || s.role})` : s.label, data: smooth(pts), borderColor: col, backgroundColor: col,
+      borderWidth: 2, pointRadius: 0, cubicInterpolationMode: 'monotone', borderDash: s.role === 'air' ? [6, 4] : s.role === 'floor' ? [2, 3] : [] });
     if (s.role === 'specimen') {
       teDs.push({ label: s.label, data: (s.series || []).map((p) => ({ x: hx(p.ts), y: p.te })), borderColor: col, backgroundColor: col,
         borderWidth: 2, pointRadius: 0, cubicInterpolationMode: 'monotone' });

@@ -1,4 +1,4 @@
-import { computeMaturity, hoursToTarget } from './maturity.js';
+import { computeMaturity, hoursToTarget, maturityInit, maturityAdd, maturityResult } from './maturity.js';
 import { TEMPLATES, PANEL_TEMPLATES, TZ, HttpError, bad, notFound, json, body, num, str, localDate, localDateTime } from './util.js';
 import { routeNap, HOURS_SQL } from './napi.js';
 import { BOX_DEFAULTS, cleanSettings, decide, phaseAt, PHASE_NAMES } from './box.js';
@@ -29,7 +29,7 @@ export default {
         if (!(await liveKeyOk(env.DB, m[1]))) {
           return m[2] ? json({ error: 'forbidden' }, 403) : new Response('Ez a link nem érvényes.', { status: 403, headers: { 'content-type': 'text/plain; charset=utf-8' } });
         }
-        return m[2] ? json(await liveData(env.DB)) : livePage();
+        return m[2] ? json(await liveData(env.DB, url.searchParams.get('since'))) : livePage();
       }
       // Élő nézet a családnak: saját kulccsal, a Pi tokenje nélkül.
       if (url.pathname === '/device/elo' || url.pathname === '/device/elo/data') {
@@ -37,7 +37,7 @@ export default {
         if (!(await liveKeyOk(env.DB, url.searchParams.get('k')))) {
           return url.pathname === '/device/elo' ? new Response('Ez a link nem érvényes.', { status: 403 }) : json({ error: 'forbidden' }, 403);
         }
-        return url.pathname === '/device/elo' ? livePage() : json(await liveData(env.DB));
+        return url.pathname === '/device/elo' ? livePage() : json(await liveData(env.DB, url.searchParams.get('since')));
       }
       if (url.pathname.startsWith('/device/')) {
         if (!deviceAuthorized(request, env)) return json({ error: 'unauthorized' }, 401);
@@ -347,7 +347,7 @@ async function routeApi(request, env, url, user) {
     let run = null;
     if (pallet.run_id) {
       const r0 = await db.prepare('SELECT * FROM curing_runs WHERE id = ?').bind(pallet.run_id).first();
-      if (r0) run = await runStatus(db, { ...r0, ended_at: r0.ended_at && r0.ended_at < pallet.demolded_at ? r0.ended_at : pallet.demolded_at }, true);
+      if (r0) run = await runStatus(db, { ...r0, ended_at: r0.ended_at && r0.ended_at < pallet.demolded_at ? r0.ended_at : pallet.demolded_at }, true, { useCache: false });
     }
     const { results: prints } = await db.prepare(
       'SELECT id, status, error, created_at FROM print_jobs WHERE pallet_id = ? ORDER BY id').bind(pallet.id).all();
@@ -364,7 +364,7 @@ async function routeApi(request, env, url, user) {
     const demolded = b.demolded_at ? new Date(b.demolded_at) : new Date();
     if (Number.isNaN(demolded.getTime()) || demolded.toISOString() < run.started_at) bad('Érvénytelen kiforgatási idő');
     // Pillanatkép a kiforgatáskori érettségről, hogy a raklap adata később se változzon.
-    const st = await runStatus(db, { ...run, ended_at: demolded.toISOString() }, false);
+    const st = await runStatus(db, { ...run, ended_at: demolded.toISOString() }, false, { useCache: false });
     const gov = st.sensors.find((x) => x.sensor_id === st.governing_sensor);
     const specimens = st.sensors.filter((x) => x.role === 'specimen' && x.min_temp !== null);
     const minTemp = specimens.length ? Math.min(...specimens.map((x) => x.min_temp)) : null;
@@ -795,19 +795,43 @@ async function jobSummary(db, jobId) {
   return { stages: details, summary, install: { total_m, done_m: details.reduce((a, x) => a + x.done_m, 0), auto_m: prog.done_m, hours: labor.hours, cost: labor.cost, work_days: labor.days, days } };
 }
 
-async function runStatus(db, run, withSeries) {
+// A kötés állapota szenzoronként. Alapból a run_sensor_cache-ből folytatja a számítást, így
+// csak az utolsó feldolgozott mérés utáni újakat olvassa (D1 napi sorolvasási keret!).
+// useCache: false, ha a kötést más végidővel számoljuk (raklap kiforgatáskori pillanatképe).
+async function runStatus(db, run, withSeries, { useCache = true } = {}) {
   const ids = JSON.parse(run.sensor_ids);
   const end = run.ended_at || new Date().toISOString();
-  const { results: sensors } = await db.prepare(
-    `SELECT * FROM sensors WHERE id IN (${ids.map(() => '?').join(',')})
-     ORDER BY (id = '${STATION_SENSOR}'), CASE role WHEN 'air' THEN 0 WHEN 'floor' THEN 1 ELSE 2 END, label`).bind(...ids).all();
+  const [{ results: sensors }, cacheRows] = await Promise.all([
+    db.prepare(
+      `SELECT * FROM sensors WHERE id IN (${ids.map(() => '?').join(',')})
+       ORDER BY (id = '${STATION_SENSOR}'), CASE role WHEN 'air' THEN 0 WHEN 'floor' THEN 1 ELSE 2 END, label`).bind(...ids).all(),
+    useCache && run.id ? db.prepare('SELECT * FROM run_sensor_cache WHERE run_id = ?').bind(run.id).all().then((r) => r.results) : [],
+  ]);
+  const cache = new Map(cacheRows.map((c) => [c.sensor_id, c]));
   const out = [];
+  const writes = [];
   for (const s of sensors) {
-    const { results } = await db.prepare(
-      'SELECT ts, temp FROM readings WHERE sensor_id = ? AND ts >= ? AND ts <= ? ORDER BY ts')
-      .bind(s.id, run.started_at, end).all();
-    const rd = results.map((x) => ({ ts: x.ts, temp: x.temp + s.offset_c }));
-    const mt = computeMaturity(rd, { startTs: run.started_at, endTs: end });
+    const c = cache.get(s.id);
+    let st = null;
+    if (c && c.started_at === run.started_at && c.offset_c === s.offset_c && (!c.last_ts || c.last_ts <= end)) {
+      try { st = JSON.parse(c.state); } catch { st = null; }
+    }
+    const fresh = !st;
+    if (fresh) st = maturityInit(run.started_at);
+    const from = st.last ? st.last.ts : null;
+    const { results } = await db.prepare(from
+      ? 'SELECT ts, temp FROM readings WHERE sensor_id = ? AND ts > ? AND ts <= ? ORDER BY ts'
+      : 'SELECT ts, temp FROM readings WHERE sensor_id = ? AND ts >= ? AND ts <= ? ORDER BY ts')
+      .bind(s.id, from || run.started_at, end).all();
+    const added = maturityAdd(st, results.map((x) => ({ ts: x.ts, temp: x.temp + s.offset_c })),
+      { endTs: end, seriesStepMin: useCache ? 4 : 0 });
+    if (useCache && run.id && (fresh || added)) {
+      writes.push(db.prepare(`INSERT INTO run_sensor_cache (run_id, sensor_id, started_at, offset_c, last_ts, state)
+        VALUES (?,?,?,?,?,?) ON CONFLICT(run_id, sensor_id) DO UPDATE SET started_at = excluded.started_at,
+        offset_c = excluded.offset_c, last_ts = excluded.last_ts, state = excluded.state`)
+        .bind(run.id, s.id, run.started_at, s.offset_c, st.last ? st.last.ts : null, JSON.stringify(st)));
+    }
+    const mt = maturityResult(st);
     const item = {
       sensor_id: s.id, label: s.label, role: s.role, color: s.color || null,
       nurse_saul: mt.nurseSaul, eq_age_h: mt.eqAgeH, elapsed_h: mt.elapsedH,
@@ -818,6 +842,7 @@ async function runStatus(db, run, withSeries) {
     if (withSeries) item.series = thin(mt.series, 600);
     out.push(item);
   }
+  if (writes.length) await db.batch(writes);
   // A döntést a legkevésbé érett próbatest adja. Ha a kötésben nincs próbatest, a doboz
   // leghidegebb (legkevésbé érett) levegő-szenzora; a kültéri állomás sosem.
   let specimens = out.filter((x) => x.role === 'specimen' && x.last_ts);
@@ -872,6 +897,16 @@ async function routeDevice(request, env, url) {
       ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(JSON.stringify({
       at: new Date().toISOString(), status: typeof b.status === 'object' ? b.status : {},
     })));
+    // Ha utólag (a Pi pufferéből) régebbi mérés érkezik, mint amit egy kötés érettségi
+    // állapota már feldolgozott, azt az állapotot eldobjuk: a következő lekérés újraszámolja.
+    const oldest = {};
+    for (const x of valid) {
+      const ts = new Date(x.ts).toISOString();
+      if (!oldest[x.sensor_id] || ts < oldest[x.sensor_id]) oldest[x.sensor_id] = ts;
+    }
+    for (const [sid, ts] of Object.entries(oldest)) {
+      stmts.push(db.prepare('DELETE FROM run_sensor_cache WHERE sensor_id = ? AND last_ts > ?').bind(sid, ts));
+    }
     for (let i = 0; i < stmts.length; i += 400) await db.batch(stmts.slice(i, i + 400));
     return json({ accepted: valid.length, rejected: list.length - valid.length });
   }
@@ -882,20 +917,27 @@ async function routeDevice(request, env, url) {
     const b = await body(request);
     const reports = p === '/device/heater' ? { futo: b } : b;
     // Ha egy kötés vezérli a dobozt, itt döntünk (10 mp-enként), és ez írja a kért állapotot.
-    try { await boxTick(db); } catch (e) { console.error('boxTick', e); }
+    let local = { active: false };
+    try { local = (await boxTick(db)) || { active: false }; } catch (e) { console.error('boxTick', e); local = null; }
     const out = {};
     for (const [id, key] of Object.entries(PLUGS)) {
       const x = reports[id];
       if (x && typeof x === 'object') {
-        await setMeta(db, `${key}_actual`, {
+        const next = {
           on: typeof x.on === 'boolean' ? x.on : null,
           apower: Number.isFinite(x.apower) ? x.apower : null,
           error: str(x.error, 'hiba', { max: 300 }),
           at: new Date().toISOString(),
-        });
+        };
+        // Csak változáskor (vagy percenként) írjuk: a Pi 10 mp-enként jelent.
+        const prev = await getMeta(db, `${key}_actual`);
+        const same = prev && prev.on === next.on && prev.error === next.error &&
+          Math.abs((prev.apower ?? 0) - (next.apower ?? 0)) < 20 && Date.now() - Date.parse(prev.at) < 60000;
+        if (!same) await setMeta(db, `${key}_actual`, next);
       }
       out[id] = !!(await getMeta(db, `${key}_desired`))?.on;
     }
+    if (local) out.local = local;  // hiba esetén nincs: a Pi a korábbi mentett állapotot tartja
     return json(p === '/device/heater' ? { on: out.futo } : out);
   }
 
@@ -982,12 +1024,19 @@ async function boxAirReadings(db, run) {
     const r = await db.prepare('SELECT ts, temp FROM readings WHERE sensor_id = ? ORDER BY ts DESC LIMIT 1').bind(x.id).first();
     if (r) out.push({ sensor_id: x.id, ts: r.ts, temp: r.temp + x.offset_c });
   }
+  out.sensors = use;  // a vezérelt szenzorok az eltolásukkal (a Pi helyi tartalékvezérléséhez)
   return out;
 }
+
+// A box_control-t csak akkor írjuk vissza, ha a döntés vagy az állapot változott, különben
+// percenként egyszer (a D1 napi írási kerete miatt; a Pi 10 mp-enként hívja).
+const ctlKey = (c) => JSON.stringify({ ...c, last: c.last ? { phase: c.last.phase, target: c.last.target, heater: c.last.heater, fan: c.last.fan } : null });
 
 async function boxTick(db) {
   const ctl = await getMeta(db, 'box_control');
   if (!ctl?.run_id) return null;
+  const prevKey = ctlKey(ctl);
+  const prevAt = ctl.last?.at ? Date.parse(ctl.last.at) : 0;
   const run = await db.prepare('SELECT * FROM curing_runs WHERE id = ?').bind(ctl.run_id).first();
   if (!run || run.ended_at) { await stopBox(db, 'auto', true); return null; }
   const s = await boxSettings(db);
@@ -1023,9 +1072,18 @@ async function boxTick(db) {
 
   if (!!heaterDesired?.on !== d.heater) await setMeta(db, 'heater_desired', { on: d.heater, at: nowIso, by: 'auto' });
   if (!!fanDesired?.on !== d.fan) await setMeta(db, 'fan_desired', { on: d.fan, at: nowIso, by: 'auto' });
+  const prevLastAt = ctl.last?.at;
   ctl.last = { ...d, at: nowIso };
-  await setMeta(db, 'box_control', ctl);
-  return ctl;
+  if (ctlKey(ctl) !== prevKey || now - prevAt >= 60000) await setMeta(db, 'box_control', ctl);
+  else ctl.last.at = prevLastAt;
+  // A Pi ezt elmenti, és ha a szerver nem elérhető (nincs net, D1-keret, hiba), ugyanezzel a
+  // logikával maga vezérli tovább a dobozt (pi/jedbet_agent.py, local_control).
+  return {
+    active: true, run_id: run.id, started_at: run.started_at, settings: s,
+    ramp_started_at: ctl.ramp_started_at || null, ramp_base: ctl.ramp_base ?? null,
+    cool_started_at: ctl.cool_started_at || null,
+    sensors: Object.fromEntries(air.sensors.map((x) => [x.id, x.offset_c])),
+  };
 }
 
 async function boxState(db) {
@@ -1055,7 +1113,9 @@ async function liveKeyOk(db, k) {
   return diff === 0;
 }
 
-async function liveData(db) {
+// since: az élő nézet a már meglévő grafikon utolsó pontjának idejét küldi, és csak az azóta
+// eltelt perceket kapja meg (delta: true). Enélkül fél percenként 6 órányi mérést olvasnánk.
+async function liveData(db, since = null) {
   const ctl = await getMeta(db, 'box_control');
   const active = !!ctl?.run_id;
   const run = active ? await db.prepare('SELECT * FROM curing_runs WHERE id = ?').bind(ctl.run_id).first() : null;
@@ -1066,12 +1126,23 @@ async function liveData(db) {
   if (!box.length) box = sensors;
   const off = Object.fromEntries(box.map((x) => [x.id, x.offset_c]));
 
-  const since = new Date(Date.now() - 6 * 3600000).toISOString();
+  const windowStart = new Date(Date.now() - 6 * 3600000).toISOString();
+  const sinceMs = since ? Date.parse(since) : NaN;
+  // Az utolsó 2 percet újrakérjük: lehet, hogy egy perc mérései még nem érkeztek be mind.
+  let delta = Number.isFinite(sinceMs) && sinceMs > Date.parse(windowStart) && sinceMs <= Date.now();
+  let from = delta ? new Date(Math.floor(sinceMs / 60000) * 60000 - 2 * 60000).toISOString() : windowStart;
   let rows = [];
   if (box.length) {
     ({ results: rows } = await db.prepare(
       `SELECT sensor_id, ts, temp FROM readings WHERE sensor_id IN (${box.map(() => '?').join(',')}) AND ts >= ? ORDER BY ts`)
-      .bind(...box.map((x) => x.id), since).all());
+      .bind(...box.map((x) => x.id), from).all());
+    // Ha az utolsó percekben nem jött mérés, a teljes ablakot adjuk (a legutolsó ismert értékkel).
+    if (delta && !rows.length) {
+      delta = false;
+      ({ results: rows } = await db.prepare(
+        `SELECT sensor_id, ts, temp FROM readings WHERE sensor_id IN (${box.map(() => '?').join(',')}) AND ts >= ? ORDER BY ts`)
+        .bind(...box.map((x) => x.id), windowStart).all());
+    }
   }
   // Percenkénti átlag a doboz szenzoraiból.
   const byMin = new Map();
@@ -1099,7 +1170,7 @@ async function liveData(db) {
     return g === null ? null : r1(g);
   };
   let series = mins.map((a) => ({ ts: a.ts, t: r1(a.sum / a.n), g: goalAt(a.ts) }));
-  if (series.length > 180) series = thin(series, 180);
+  if (!delta && series.length > 180) series = thin(series, 180);
   const last = mins[mins.length - 1] || null;
   const stale = !last || Date.now() - Date.parse(last.ts) > 5 * 60000;
 
@@ -1118,6 +1189,6 @@ async function liveData(db) {
     max: last ? r1(Math.max(...last.vals)) : null, temp_at: last ? last.ts : null, stale,
     progress, hours_left, ready,
     outside: outside && Date.now() - Date.parse(outside.ts) < 2 * 3600000 ? outside.temp : null,
-    series,
+    series, delta,
   };
 }

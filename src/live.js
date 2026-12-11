@@ -196,9 +196,13 @@ function etaText(hours) {
   return day + ' ' + hm(d) + ' körül';
 }
 
+// A grafikon pontjai percenként (kulcs: 'ÉÉÉÉ-HH-NNTÓÓ:PP'). Az első betöltés a teljes 6 órát
+// hozza, utána csak az utolsó pont óta eltelt perceket kérjük le (since), és összefésüljük.
+let pts = new Map();
 async function load() {
   try {
-    const r = await fetch(DATA, { cache: 'no-store' });
+    const lastPt = [...pts.values()].pop();
+    const r = await fetch(DATA + (lastPt ? (DATA.includes('?') ? '&' : '?') + 'since=' + encodeURIComponent(lastPt.ts) : ''), { cache: 'no-store' });
     if (r.status === 403) { $('st').innerHTML = 'Ez a link már nem érvényes.<small>Kérj újat Ádámtól.</small>'; $('live').className = 'live off'; $('live-t').textContent = 'Nem elérhető'; return; }
     const d = await r.json();
     lastOk = Date.now();
@@ -227,7 +231,14 @@ async function load() {
       $('eta').innerHTML = done ? '<b style="color:var(--ok)">Kész ✓</b> A beton kivehető.'
         : d.hours_left !== null ? 'Várhatóan <b>' + etaText(d.hours_left) + '</b> lesz kész.' : '';
     }
-    chart(d.series || [], target);
+    if (!d.delta) pts = new Map();
+    for (const p of d.series || []) pts.set(p.ts.slice(0, 16), p);
+    const cut = new Date(Date.now() - 6 * 3600e3).toISOString();
+    for (const k of [...pts.keys()]) if (pts.get(k).ts < cut) pts.delete(k);
+    pts = new Map([...pts.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+    let series = [...pts.values()];
+    if (series.length > 180) { const step = series.length / 180; series = Array.from({ length: 180 }, (_, i) => series[Math.floor(i * step)]).concat(series[series.length - 1]); }
+    chart(series, target);
     $('foot').textContent = 'Fél percenként magától frissül.';
   } catch {
     $('live').className = 'live off'; $('live-t').textContent = 'Nincs kapcsolat';

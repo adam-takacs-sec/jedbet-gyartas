@@ -47,12 +47,20 @@ Pi (jedbet_agent.py) ── HTTPS ───────┘  /device/readings, /d
 - A leghidegebb levegő-szenzorra szabályoz; ha a legmelegebb eléri a 40 °C-ot, a fűtő szünetel, 45 °C-nál a ventilátor is BE. 3 percnél régebbi mérésnél a fűtő KI; a Shelly a Pi kiesésekor 2 perc múlva magától lekapcsol.
 - Kézi kapcsolás vagy a kötés lezárása leállítja az automatikát.
 - Ehhez a Pi percenként mér (`SAMPLE_SEC=60`).
+- **Helyi tartalék:** a szerver minden `/device/plugs` válaszban elküldi az automatika beállításait (`local`); a Pi ezt elmenti (`/home/admin/jedbet-box.json`). Ha a szerver 30 mp-ig nem elérhető (nincs net, Cloudflare-hiba, kimerült D1-keret), a Pi ugyanazzal a logikával maga vezérli a dobozt a helyi mérésekből (hűtést nem csinál; 36 óra szerverkapcsolat nélkül leáll), és amint a szerver visszatér, átadja neki.
 
 ## Élő nézet (családnak)
 
 - `https://doboz.jedbet.xyz/<kulcs>` (régi forma: `jedbet.xyz/device/elo?k=<kulcs>`): egyszerű, mobilra szabott, csak olvasható oldal (hőmérséklet, fűtés, kötés %, 6 órás grafikon), 30 mp-enként frissül.
 - A link a Kötés fülön (Automatikus vezérlés → Élő nézet a családnak) hozható létre, cserélhető, megszüntethető. A kulcs a `meta.live_key`-ben van.
 - A `doboz.jedbet.xyz` aldomain nincs Access mögött, és ott a Worker csak az élő nézetet szolgálja ki; a Pi tokenjével nem érhető el, és a Pi végpontjai sem a kulccsal.
+
+## D1 napi keret (ingyenes csomag: 5 millió sorolvasás, 100 ezer sorírás naponta)
+
+- A kötések érettségét a `run_sensor_cache` tábla tárolja kötésenként és szenzoronként; egy lekérés csak az utolsó feldolgozott mérés utáni újakat olvassa, a lezárt kötések semmit. Ha a Pi pufferéből utólag régebbi mérés érkezik, az érintett bejegyzést eldobjuk, és a következő lekérés újraszámolja.
+- Az élő nézet csak az első betöltéskor kéri a 6 órás ablakot, utána `?since=`-szel csak az új perceket.
+- A Pi 10 mp-es jelentéséből a `meta` sorokat csak változáskor vagy percenként írjuk.
+- Mérés helyben: `node bench.mjs` jellegű mérőpaddal (miniflare `meta.rows_read`). Tipikus értékek: kötéslista ~300 sor, élő nézet frissítés ~50, Pi-jelentés ~15 — napi összesen jóval 1 millió alatt.
 
 ## Beállítás
 

@@ -9,8 +9,11 @@ Két dolgot csinál, mást semmit:
      kinyomtatja a niimbot_b1.py-jal.
   3. 10 másodpercenként jelenti a dugaljak (fűtő, ventilátor) állapotát, és
      beállítja az oldalon kért állapotot. Bekapcsoláskor a Shelly 2 perces visszaszámlálót
-     kap, amit minden kör megújít: ha a Pi vagy a net kiesik, a fűtő magától
-     lekapcsol.
+     kap, amit minden kör megújít: ha a Pi leáll, a fűtő magától lekapcsol.
+  4. Helyi tartalékvezérlés: ha az automatika fut, a szerver minden válaszban elküldi a
+     beállításait (local). Az ügynök ezt elmenti (jedbet-box.json), és ha a szerver 30 mp-ig
+     nem elérhető (nincs net, Cloudflare-hiba, kimerült D1-keret), ugyanazzal a logikával
+     maga vezérli tovább a dobozt a helyi mérésekből, amíg a szerver vissza nem tér.
 
 Csak kifelé kapcsolódik (HTTPS), nem nyit portot. Csak a Python standard
 könyvtárát használja.
@@ -42,10 +45,15 @@ from datetime import datetime, timezone
 HOME = os.path.dirname(os.path.abspath(__file__))
 ENV_FILE = os.environ.get("JEDBET_ENV", os.path.join(HOME, "jedbet-agent.env"))
 BUFFER_DB = os.path.join(HOME, "jedbet-buffer.sqlite")
+LOCAL_FILE = os.path.join(HOME, "jedbet-box.json")
 SAMPLE_SEC = 60
 PRINT_POLL_SEC = 4
 PLUG_POLL_SEC = 10
 PLUG_SAFETY_SEC = 120   # ennyi idő után kapcsol le a dugalj, ha nem jön megújítás
+LOCAL_AFTER_SEC = 30    # ennyi szerverkiesés után vált helyi vezérlésre
+LOCAL_MAX_H = 36        # ennél tovább helyben nem fűtünk (a kötés közben elkészülhetett)
+STALE_SEC = 180         # ennél régebbi helyi mérés = nincs adat → fűtő KI
+EMERGENCY_C = 5
 W1_GLOB = os.environ.get("JEDBET_W1_GLOB", "/sys/bus/w1/devices/28-*")
 
 
@@ -129,6 +137,9 @@ def system_status():
     return st
 
 
+LATEST = {}  # szenzor → (hőmérséklet, unix idő): a helyi tartalékvezérléshez
+
+
 def sensor_loop():
     con = buffer_conn()
     while True:
@@ -145,6 +156,7 @@ def sensor_loop():
                 log("szenzor hiba:", sid)
                 continue
             rows.append((sid, ts, t))
+            LATEST[sid] = (t, time.time())
         if rows:
             con.executemany("INSERT OR IGNORE INTO pending VALUES (?,?,?)", rows)
             con.commit()
@@ -238,32 +250,141 @@ def plug_status(host):
         return {"on": None, "apower": None, "error": f"Shelly nem elérhető: {e}"}
 
 
+# --------------------------------------------------------------------------
+# Helyi tartalékvezérlés (ugyanaz, mint a szerveren: src/box.js phaseAt + decide, hűtés nélkül)
+# --------------------------------------------------------------------------
+def iso_ms(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+
+
+def load_local():
+    try:
+        with open(LOCAL_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save_local(cfg):
+    try:
+        tmp = LOCAL_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(cfg, f)
+        os.replace(tmp, LOCAL_FILE)
+    except OSError as e:
+        log("helyi beállítás mentése sikertelen:", e)
+
+
+def local_target(cfg, now):
+    """A fázis és a cél, mint a szerveren (phaseAt). Hűtést helyben nem csinálunk."""
+    s = cfg["settings"]
+    if cfg.get("cool_started_at"):
+        return "hutes", None
+    h = (now - iso_ms(cfg["started_at"])) / 3600
+    if h < s["delay_h"]:
+        return "varakozas", s["min_c"]
+    rs = cfg.get("ramp_started_at")
+    rh = max(0.0, (now - iso_ms(rs)) / 3600) if rs else 0.0
+    base = cfg.get("ramp_base")
+    ramp = max(s["min_c"], (s["min_c"] if base is None else base) + s["ramp_c_per_h"] * rh)
+    if ramp < s["hold_c"]:
+        return "felfutes", round(ramp, 1)
+    return "tartas", s["hold_c"]
+
+
+def local_decide(cfg, heater_was_on, now):
+    """→ (fűtő, ventilátor, ok). A doboz levegő-szenzorainak friss helyi méréseiből."""
+    s = cfg["settings"]
+    if (now - cfg.get("saved_at", now)) / 3600 > LOCAL_MAX_H:
+        return False, False, f"{LOCAL_MAX_H} óránál régebbi beállítás, helyben nem fűtök"
+    phase, target = local_target(cfg, now)
+    if target is None:
+        return False, False, "hűtés/kész fázis: helyben minden KI"
+    temps = []
+    for sid, off in cfg.get("sensors", {}).items():
+        v = LATEST.get(sid)
+        if v and now - v[1] <= STALE_SEC:
+            temps.append(v[0] + (off or 0))
+    if not temps:
+        return False, False, "nincs friss mérés, fűtő KI"
+    cold, hot = min(temps), max(temps)
+    if hot >= s["max_air_c"] + EMERGENCY_C:
+        return False, True, f"túlmelegedés {hot:.1f} °C, szellőztet"
+    if hot >= s["max_air_c"] or (not heater_was_on and hot > s["max_air_c"] - 1):
+        return False, False, f"legmelegebb pont {hot:.1f} °C, szünet"
+    heater = heater_was_on
+    if cold <= target - s["hyst_c"]:
+        heater = True
+    elif cold >= target + 0.5:
+        heater = False
+    return heater, False, f"{phase}: min {cold:.1f} max {hot:.1f} cél {target:.1f}"
+
+
+def apply_plugs(want, actual):
+    for pid, host in PLUGS.items():
+        on = bool(want.get(pid))
+        try:
+            if on:
+                shelly(host, "Switch.Set", id=0, on=True, toggle_after=PLUG_SAFETY_SEC)
+            elif actual[pid].get("on"):
+                shelly(host, "Switch.Set", id=0, on=False)
+            if on != actual[pid].get("on"):
+                log(f"{pid}:", "BE" if on else "KI")
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            log(f"{pid}: Shelly hiba:", e)
+
+
 def plugs_loop():
     last_err = None
+    last_ok = time.time()
+    local_cfg = load_local()
+    local_mode = False
+    heater_local = False
+    last_reason = None
     while True:
         actual = {pid: plug_status(host) for pid, host in PLUGS.items()}
         try:
-            _, want = request("POST", "/device/plugs", actual, timeout=10)
+            status, want = request("POST", "/device/plugs", actual, timeout=10)
+            if status != 200 or not isinstance(want, dict):
+                raise ValueError(f"váratlan válasz: {status}")
             last_err = None
+            last_ok = time.time()
+            if local_mode:
+                log("szerver újra elérhető, helyi vezérlés VÉGE")
+                local_mode = False
+            loc = want.get("local")
+            if isinstance(loc, dict):
+                if loc.get("active") and loc.get("settings") and loc.get("started_at"):
+                    loc["saved_at"] = time.time()
+                    local_cfg = loc
+                    save_local(loc)
+                elif not loc.get("active") and local_cfg:
+                    local_cfg = None  # az automatika le van állítva: helyben sem vezérlünk
+                    try:
+                        os.remove(LOCAL_FILE)
+                    except OSError:
+                        pass
+            heater_local = bool(want.get("futo"))
+            apply_plugs(want, actual)
         except (urllib.error.URLError, OSError, ValueError) as e:
-            # Nem újítjuk meg a visszaszámlálót: a dugaljak PLUG_SAFETY_SEC múlva maguktól lekapcsolnak.
             if str(e) != last_err:
                 log("dugaljak: szerver nem elérhető:", e)
             last_err = str(e)
-            time.sleep(PLUG_POLL_SEC)
-            continue
-        for pid, host in PLUGS.items():
-            on = bool((want or {}).get(pid))
-            try:
-                if on:
-                    shelly(host, "Switch.Set", id=0, on=True, toggle_after=PLUG_SAFETY_SEC)
-                elif actual[pid].get("on"):
-                    shelly(host, "Switch.Set", id=0, on=False)
-                if on != actual[pid].get("on"):
-                    log(f"{pid}:", "BE" if on else "KI")
-            except (urllib.error.URLError, OSError, ValueError) as e:
-                log(f"{pid}: Shelly hiba:", e)
+            down = time.time() - last_ok
+            if local_cfg and down >= LOCAL_AFTER_SEC:
+                if not local_mode:
+                    log(f"HELYI VEZÉRLÉS indul ({int(down)} mp szerverkiesés után)")
+                    local_mode = True
+                    heater_local = bool(actual.get("futo", {}).get("on"))
+                heater_local, fan, reason = local_decide(local_cfg, heater_local, time.time())
+                apply_plugs({"futo": heater_local, "venti": fan}, actual)
+                if reason != last_reason:
+                    log("helyi:", reason, "→ fűtő", "BE" if heater_local else "KI")
+                    last_reason = reason
+            # Helyi beállítás nélkül nem újítjuk a visszaszámlálót: a dugaljak
+            # PLUG_SAFETY_SEC múlva maguktól lekapcsolnak.
         time.sleep(PLUG_POLL_SEC)
+
 
 if __name__ == "__main__":
     log("JEDBET ügynök indul →", CFG["API_URL"])

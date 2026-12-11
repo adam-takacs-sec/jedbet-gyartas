@@ -200,7 +200,7 @@ function renderPlugs(all) {
     const parts = [`Kért: <b>${want ? 'BE' : 'KI'}</b>`];
     if (!a) parts.push('A Pi még nem jelentett.');
     else {
-      const old = Date.now() - Date.parse(a.at) > 60000;
+      const old = Date.now() - Date.parse(a.at) > 150000; // a szerver legfeljebb percenként írja
       parts.push(a.on === null ? 'Tényleges: ismeretlen' : `Tényleges: <b>${a.on ? 'BE' : 'KI'}</b>${a.on ? `, ${fmt(a.apower, 0)} W` : ''}`);
       if (old) parts.push(`<span class="neg">⚠ A Pi ${ago(a.at)} jelentett utoljára</span>`);
       if (a.error) parts.push(`<span class="neg">⚠ ${esc(a.error)}</span>`);
@@ -242,7 +242,7 @@ function renderBox(b) {
     const parts = [`Kötés: <b>${esc(b.run?.name || '#' + b.run?.id)}</b>`];
     if (!l) parts.push('Várom a Pi első jelentését (10 mp-en belül)…');
     else {
-      const old = Date.now() - Date.parse(l.at) > 60000;
+      const old = Date.now() - Date.parse(l.at) > 150000; // a szerver legfeljebb percenként írja
       parts.push(`Fázis: <b>${esc(b.phase_name)}</b>`);
       if (l.target !== null) parts.push(`Cél: <b>${fmt(l.target, 1)} °C</b>`);
       if (b.ramp_started_at && l.phase === 'felfutes') parts.push(`Felfűtés indult: ${hhmm(b.ramp_started_at)}${b.ramp_base !== null ? ` (${fmt(b.ramp_base, 1)} °C-ról)` : ''}`);

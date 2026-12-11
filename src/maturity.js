@@ -33,54 +33,84 @@ export function equivalentRate(tC) {
  *   series:{ts:string,temp:number,M:number,te:number}[] }}
  */
 export function computeMaturity(readings, { startTs, endTs } = {}) {
-  const pts = readings
-    .filter((r) => Number.isFinite(r.temp))
-    .filter((r) => (!startTs || r.ts >= startTs) && (!endTs || r.ts <= endTs));
+  const st = maturityInit(startTs);
+  maturityAdd(st, readings, { endTs });
+  return maturityResult(st);
+}
 
-  let M = 0;
-  let te = 0;
-  let covered = 0;
-  const gaps = [];
-  const series = [];
-  let minTemp = null;
+// ---------------------------------------------------------------------------
+// Lépésenkénti (növekményes) számítás: az állapot eltárolható, és később csak az
+// új mérésekkel kell folytatni. Ugyanazt adja, mint a computeMaturity a teljes idősorra.
+// ---------------------------------------------------------------------------
 
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i];
-    minTemp = minTemp === null ? p.temp : Math.min(minTemp, p.temp);
-    if (i > 0) {
-      const prev = pts[i - 1];
+/** Üres állapot egy kötés egy szenzorához. */
+export function maturityInit(startTs = null) {
+  return { v: 1, startTs: startTs || null, M: 0, te: 0, covered: 0, gaps: [], minTemp: null,
+    first: null, last: null, series: [] };
+}
+
+/**
+ * Új mérések hozzáadása az állapothoz (időrendben; a már feldolgozottnál nem újabbakat kihagyja).
+ * seriesStepMin > 0 esetén a grafikon-idősorba legfeljebb ennyi percenként kerül pont
+ * (a tárolt állapot így kicsi marad); az érettséget minden mérés számítja.
+ * @returns {number} a feldolgozott új mérések száma
+ */
+export function maturityAdd(st, readings, { endTs = null, seriesStepMin = 0 } = {}) {
+  let n = 0;
+  for (const p of readings) {
+    if (!Number.isFinite(p.temp)) continue;
+    if (st.startTs && p.ts < st.startTs) continue;
+    if (endTs && p.ts > endTs) continue;
+    if (st.last && p.ts <= st.last.ts) continue;
+    st.minTemp = st.minTemp === null ? p.temp : Math.min(st.minTemp, p.temp);
+    if (st.last) {
+      const prev = st.last;
       const dtH = (Date.parse(p.ts) - Date.parse(prev.ts)) / 3600000;
-      if (dtH > 0) {
-        if (dtH * 60 > MAX_GAP_MIN) {
-          gaps.push({ from: prev.ts, to: p.ts, minutes: Math.round(dtH * 60) });
-        } else {
-          const tAvg = (p.temp + prev.temp) / 2;
-          M += Math.max(tAvg - T0, 0) * dtH;
-          te += equivalentRate(tAvg) * dtH;
-          covered += dtH;
-        }
+      if (dtH * 60 > MAX_GAP_MIN) {
+        st.gaps.push({ from: prev.ts, to: p.ts, minutes: Math.round(dtH * 60) });
+      } else {
+        const tAvg = (p.temp + prev.temp) / 2;
+        st.M += Math.max(tAvg - T0, 0) * dtH;
+        st.te += equivalentRate(tAvg) * dtH;
+        st.covered += dtH;
       }
+    } else {
+      st.first = p.ts;
     }
-    series.push({ ts: p.ts, temp: p.temp, M: round(M, 1), te: round(te, 2) });
+    st.last = { ts: p.ts, temp: p.temp };
+    const pt = { ts: p.ts, temp: p.temp, M: round(st.M, 1), te: round(st.te, 2) };
+    const prevPt = st.series[st.series.length - 1];
+    if (!seriesStepMin || !prevPt || Date.parse(p.ts) - Date.parse(prevPt.ts) >= seriesStepMin * 60000) {
+      st.series.push(pt);
+    }
+    n++;
   }
+  // Nagyon hosszú kötésnél a tárolt grafikon-idősort ritkítjuk (minden második pont).
+  if (seriesStepMin && st.series.length > 3000) st.series = st.series.filter((_, i) => i % 2 === 0);
+  return n;
+}
 
-  const first = startTs || (pts[0] && pts[0].ts);
-  const last = pts.length ? pts[pts.length - 1] : null;
+/** Az állapotból ugyanaz az eredmény, mint a computeMaturity-é. */
+export function maturityResult(st) {
+  const first = st.startTs || st.first;
+  const last = st.last;
   const elapsedH = first && last ? (Date.parse(last.ts) - Date.parse(first)) / 3600000 : 0;
-
+  const gaps = [...st.gaps];
   // Hiány a futam kezdete és az első mérés között is lehet.
-  if (startTs && pts.length && (Date.parse(pts[0].ts) - Date.parse(startTs)) / 60000 > MAX_GAP_MIN) {
-    gaps.unshift({ from: startTs, to: pts[0].ts,
-      minutes: Math.round((Date.parse(pts[0].ts) - Date.parse(startTs)) / 60000) });
+  if (st.startTs && st.first && (Date.parse(st.first) - Date.parse(st.startTs)) / 60000 > MAX_GAP_MIN) {
+    gaps.unshift({ from: st.startTs, to: st.first,
+      minutes: Math.round((Date.parse(st.first) - Date.parse(st.startTs)) / 60000) });
   }
-
+  const series = [...st.series];
+  const lp = series[series.length - 1];
+  if (last && (!lp || lp.ts !== last.ts)) series.push({ ts: last.ts, temp: last.temp, M: round(st.M, 1), te: round(st.te, 2) });
   return {
-    nurseSaul: round(M, 1),
-    eqAgeH: round(te, 2),
+    nurseSaul: round(st.M, 1),
+    eqAgeH: round(st.te, 2),
     elapsedH: round(elapsedH, 2),
-    coveredH: round(covered, 2),
+    coveredH: round(st.covered, 2),
     gaps,
-    minTemp,
+    minTemp: st.minTemp,
     lastTemp: last ? last.temp : null,
     lastTs: last ? last.ts : null,
     series,

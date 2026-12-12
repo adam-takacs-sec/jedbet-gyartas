@@ -177,6 +177,7 @@
       <div class="card">
         <div class="card-head"><h2>Automatikus vezérlés</h2><span class="row-btns"><button class="btn sm" id="box-cool" type="button" hidden>Hűtés indítása most</button><button class="btn sm" id="box-stop" type="button" hidden>Automatika leállítása</button></span></div>
         <div id="box-status" class="muted small">Betöltés…</div>
+        <form id="box-coolat" class="row-btns small" hidden><label>Kész legyen (a doboz a hűtés végi hőmérsékleten): <input type="datetime-local" name="cool_at" required></label><button class="btn sm" type="submit">Beállít</button><button class="btn sm" type="button" id="box-coolat-clear">Törlés</button></form>
         <details class="sub">
           <summary>Beállítások (felfűtés, tartás, biztonság)</summary>
           <form id="box-settings" class="form2">

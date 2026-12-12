@@ -1,7 +1,7 @@
 import { computeMaturity, hoursToTarget, maturityInit, maturityAdd, maturityResult } from './maturity.js';
 import { TEMPLATES, PANEL_TEMPLATES, TZ, HttpError, bad, notFound, json, body, num, str, localDate, localDateTime } from './util.js';
 import { routeNap, HOURS_SQL } from './napi.js';
-import { BOX_DEFAULTS, cleanSettings, decide, phaseAt, PHASE_NAMES } from './box.js';
+import { BOX_DEFAULTS, cleanSettings, decide, phaseAt, PHASE_NAMES, coolStartMs } from './box.js';
 import { livePage } from './live.js';
 
 // ---------------------------------------------------------------------------
@@ -562,7 +562,15 @@ async function routeApi(request, env, url, user) {
     const run = await db.prepare('SELECT id FROM curing_runs WHERE id = ? AND ended_at IS NULL')
       .bind(num(b.run_id, 'kötés', { min: 1 })).first();
     if (!run) bad('Nincs ilyen nyitott kötés');
-    await startBox(db, run.id, user.email);
+    await startBox(db, run.id, user.email, b.cool_at ? coolAtValue(b.cool_at) : null);
+    return json(await boxState(db));
+  }
+  if (p === '/api/box/cool-at' && m === 'POST') {
+    const b = await body(request);
+    const ctl = await getMeta(db, 'box_control');
+    if (!ctl?.run_id) bad('Nincs automatikus vezérlés');
+    if (ctl.cool_started_at) bad('A hűtés már elindult');
+    await setMeta(db, 'box_control', { ...ctl, cool_at: b.cool_at ? coolAtValue(b.cool_at) : null, cool_at_by: user.email });
     return json(await boxState(db));
   }
   if (p === '/api/box/cool' && m === 'POST') {
@@ -1030,8 +1038,17 @@ async function boxSettings(db) {
   return { ...BOX_DEFAULTS, ...(await getMeta(db, 'box_settings') || {}) };
 }
 
-async function startBox(db, runId, by) {
-  await setMeta(db, 'box_control', { run_id: runId, at: new Date().toISOString(), by, cool_started_at: null });
+async function startBox(db, runId, by, coolAt = null) {
+  await setMeta(db, 'box_control', { run_id: runId, at: new Date().toISOString(), by, cool_started_at: null, cool_at: coolAt });
+}
+
+// Időre kért hűtés: mikorra legyen a doboz levegője cool_end_c. Jövőbeli, legfeljebb 7 nap.
+function coolAtValue(v) {
+  const t = Date.parse(v);
+  if (!Number.isFinite(t)) bad('Érvénytelen időpont');
+  if (t <= Date.now()) bad('Az időpont legyen a jövőben');
+  if (t > Date.now() + 7 * 86400000) bad('Legfeljebb 7 nappal későbbi időpont');
+  return new Date(t).toISOString();
 }
 
 async function stopBox(db, by, allOff) {
@@ -1083,8 +1100,10 @@ async function boxTick(db) {
     const st = await runStatus(db, run, false);
     ctl.ready_checked_at = nowIso;
     ctl.progress = st.progress;
-    if (st.ready) ctl.cool_started_at = nowIso;
+    if (st.ready && !ctl.cool_at) ctl.cool_started_at = nowIso;
   }
+  // Időre kért hűtés: cool_at − cool_h-kor indul, a küszöbtől függetlenül.
+  if (!ctl.cool_started_at && ctl.cool_at && now >= coolStartMs(ctl.cool_at, s)) ctl.cool_started_at = nowIso;
 
   const air = await boxAirReadings(db, run);
   // A hűtés kezdő értéke: az indulás pillanatában mért levegő-átlag.
@@ -1128,6 +1147,8 @@ async function boxState(db) {
   return {
     active: !!ctl?.run_id, run, settings, defaults: BOX_DEFAULTS,
     cool_started_at: ctl?.cool_started_at || null, progress: ctl?.progress ?? null,
+    cool_at: ctl?.run_id ? ctl.cool_at || null : null,
+    cool_start_at: ctl?.run_id && ctl.cool_at ? new Date(coolStartMs(ctl.cool_at, settings)).toISOString() : null,
     ramp_started_at: ctl?.run_id ? ctl.ramp_started_at || null : null, ramp_base: ctl?.run_id ? ctl.ramp_base ?? null : null,
     last: ctl?.run_id ? ctl.last || null : null,
     phase_name: ctl?.run_id && ctl.last ? PHASE_NAMES[ctl.last.phase] : null,

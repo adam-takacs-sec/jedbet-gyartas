@@ -231,6 +231,10 @@ function renderBox(b) {
   state.box = b;
   $('#box-stop').hidden = !b.active;
   $('#box-cool').hidden = !b.active || !!b.cool_started_at;
+  const ca = $('#box-coolat');
+  ca.hidden = !b.active || !!b.cool_started_at;
+  if (!ca.contains(document.activeElement)) ca.cool_at.value = b.cool_at ? toLocalInput(b.cool_at) : '';
+  $('#box-coolat-clear').hidden = !b.cool_at;
   const f = $('#box-settings');
   if (!f.contains(document.activeElement)) for (const k of BOX_FIELDS) f[k].value = b.settings[k];
   let html;
@@ -251,6 +255,7 @@ function renderBox(b) {
         : `Levegő: <b>${fmt(l.air_min, 1)} – ${fmt(l.air_max, 1)} °C</b> (leghidegebb – legmelegebb)`);
       parts.push(`Fűtő: <b>${l.heater ? 'BE' : 'KI'}</b>, ventilátor: <b>${l.fan ? 'BE' : 'KI'}</b>`);
       if (b.progress !== null) parts.push(`Kötés: <b>${Math.min(100, Math.round(b.progress * 100))}%</b>`);
+      if (b.cool_at && !b.cool_started_at) parts.push(`Időre kért hűtés: indul <b>${fmtTime(b.cool_start_at)}</b>, a doboz <b>${fmt(b.settings.cool_end_c, 0)} °C</b>-on <b>${fmtTime(b.cool_at)}</b>-ra`);
       const warn = /Nincs friss|Túlmeleg/.test(l.reason);
       parts.push(`<span class="${warn ? 'neg' : ''}">${warn ? '⚠ ' : ''}${esc(l.reason)}</span>`);
       if (old) parts.push(`<span class="neg">⚠ A Pi ${ago(l.at)} jelentett utoljára, az automatika addig nem lép</span>`);
@@ -267,6 +272,21 @@ async function loadBox() {
 $('#box-cool').addEventListener('click', async () => {
   if (!confirm('Most indítod a szabályozott hűtést? A beállított idő alatt hűti le a dobozt, utána kész.')) return;
   renderBox(await api('/api/box/cool', { method: 'POST', body: {} })); toast('Hűtés elindítva');
+});
+function toLocalInput(iso) {
+  const d = new Date(iso);
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
+$('#box-coolat').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const v = e.target.cool_at.value;
+  if (!v) return;
+  renderBox(await api('/api/box/cool-at', { method: 'POST', body: { cool_at: new Date(v).toISOString() } }));
+  toast('Időre kért hűtés beállítva');
+});
+$('#box-coolat-clear').addEventListener('click', async () => {
+  renderBox(await api('/api/box/cool-at', { method: 'POST', body: { cool_at: null } })); toast('Időre kért hűtés törölve');
 });
 $('#box-stop').addEventListener('click', async () => {
   if (!confirm('Leállítod az automatikát? A fűtő és a ventilátor kikapcsol.')) return;

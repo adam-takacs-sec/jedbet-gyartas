@@ -14,7 +14,11 @@
 //                                    a ventilátor hűt, ha az átlag a cél fölött van, és a
 //                                    fűtő visszafog, ha az átlag 1,5 °C-kal a cél alá esne
 //                                    (így a beton nem hűl túl gyorsan).
-//   kész       minden ki, lehet kiforgatni
+//   kész       minden ki, lehet kiforgatni. Csak akkor, ha a hűtési idő letelt ÉS a doboz
+//              levegő-átlaga ténylegesen cool_end_c + 0,5 °C alá ért; addig a hűtés folytatódik.
+//
+// Időre kért hűtés (box_control.cool_at): ha be van állítva, a hűtés nem a küszöb elérésekor
+// indul, hanem cool_at − cool_h-kor, hogy cool_at-ra a doboz levegője cool_end_c legyen.
 //
 // Termosztát a doboz levegő-szenzoraira (a kültéri Nubila-állomás nem számít), a LEGHIDEGEBB
 // pontra szabályoz: bekapcsol, ha a leghidegebb ≤ cél − hyst_c; kikapcsol, ha ≥ cél + 0,5 °C.
@@ -103,7 +107,15 @@ export function decide({ s, startedAt, now, coolStartedAt, rampStartedAt = null,
     else if (avg <= target - 0.5) fan = false;
     return { ...base, heater: false, fan, reason: fan ? `Hűt: átlag ${avg} °C, cél ${target} °C` : `Hűtés a cél szerint halad (átlag ${avg} °C)` };
   }
-  if (phase === 'kesz') return { ...base, heater: false, fan: false, reason: 'Kész, kiforgatható' };
+  if (phase === 'kesz') {
+    // Nem elég, hogy a hűtési idő letelt: a doboz levegője is legyen lent.
+    const end = s.cool_end_c ?? BOX_DEFAULTS.cool_end_c;
+    if (avg !== null && avg > end + 0.5) {
+      return { ...base, phase: 'hutes', target: end, heater: false, fan: true,
+        reason: `A hűtési idő letelt, de a doboz még ${avg} °C, hűt ${end} °C-ig` };
+    }
+    return { ...base, heater: false, fan: false, reason: 'Kész, kiforgatható' };
+  }
   if (coldest === null) {
     return { ...base, heater: false, fan: false, reason: `Nincs friss levegőmérés (${STALE_MIN} percen belül), a fűtő biztonságból KI` };
   }
@@ -117,6 +129,11 @@ export function decide({ s, startedAt, now, coolStartedAt, rampStartedAt = null,
   if (coldest <= target - s.hyst_c) heater = true;
   else if (coldest >= target + 0.5) heater = false;
   return { ...base, heater, fan: false, reason: heater ? 'Fűt (a leghidegebb pont a cél alatt)' : 'A leghidegebb pont a célon, nem fűt' };
+}
+
+/** Időre kért hűtésnél a hűtés kezdete (ms): cool_at − cool_h. */
+export function coolStartMs(coolAt, s) {
+  return Date.parse(coolAt) - (s.cool_h ?? BOX_DEFAULTS.cool_h) * 3600000;
 }
 
 export const PHASE_NAMES = {

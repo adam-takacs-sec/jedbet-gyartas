@@ -383,7 +383,9 @@ def plugs_loop():
                         pass
             heater_local = bool(want.get("futo"))
             apply_plugs(want, actual)
-        except (urllib.error.URLError, OSError, ValueError) as e:
+        except Exception as e:  # noqa: BLE001 – a szál semmilyen hibától ne álljon le
+            if not isinstance(e, (urllib.error.URLError, OSError, ValueError)):
+                log("dugaljak: váratlan hiba:", repr(e))
             if str(e) != last_err:
                 log("dugaljak: szerver nem elérhető:", e)
             last_err = str(e)
@@ -393,7 +395,10 @@ def plugs_loop():
                     log(f"HELYI VEZÉRLÉS indul ({int(down)} mp szerverkiesés után)")
                     local_mode = True
                     heater_local = bool(actual.get("futo", {}).get("on"))
-                heater_local, fan, reason = local_decide(local_cfg, heater_local, time.time())
+                try:
+                    heater_local, fan, reason = local_decide(local_cfg, heater_local, time.time())
+                except Exception as e2:  # noqa: BLE001 – hibás mentett beállítás: biztonságosan minden KI
+                    heater_local, fan, reason = False, False, f"helyi vezérlési hiba ({e2!r}), minden KI"
                 apply_plugs({"futo": heater_local, "venti": fan}, actual)
                 if reason != last_reason:
                     log("helyi:", reason, "→ fűtő", "BE" if heater_local else "KI")

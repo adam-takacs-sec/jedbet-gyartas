@@ -603,9 +603,7 @@ async function routeApi(request, env, url, user) {
     const { results } = await db.prepare(
       `SELECT r.*, (SELECT SUM(done_qty) FROM tasks WHERE run_id = r.id AND kind = 'ontes') AS poured_count
        FROM curing_runs r ORDER BY (r.ended_at IS NULL) DESC, r.id DESC LIMIT 30`).all();
-    const out = [];
-    for (const run of results) out.push(await runStatus(db, run, false));
-    return json(out);
+    return json(await runStatusMany(db, results, false));
   }
   if (p === '/api/curing' && m === 'POST') {
     const b = await body(request);
@@ -798,32 +796,62 @@ async function jobSummary(db, jobId) {
 // A kötés állapota szenzoronként. Alapból a run_sensor_cache-ből folytatja a számítást, így
 // csak az utolsó feldolgozott mérés utáni újakat olvassa (D1 napi sorolvasási keret!).
 // useCache: false, ha a kötést más végidővel számoljuk (raklap kiforgatáskori pillanatképe).
-async function runStatus(db, run, withSeries, { useCache = true } = {}) {
-  const ids = JSON.parse(run.sensor_ids);
-  const end = run.ended_at || new Date().toISOString();
-  const [{ results: sensors }, cacheRows] = await Promise.all([
-    db.prepare(
-      `SELECT * FROM sensors WHERE id IN (${ids.map(() => '?').join(',')})
-       ORDER BY (id = '${STATION_SENSOR}'), CASE role WHEN 'air' THEN 0 WHEN 'floor' THEN 1 ELSE 2 END, label`).bind(...ids).all(),
-    useCache && run.id ? db.prepare('SELECT * FROM run_sensor_cache WHERE run_id = ?').bind(run.id).all().then((r) => r.results) : [],
-  ]);
-  const cache = new Map(cacheRows.map((c) => [c.sensor_id, c]));
-  const out = [];
-  const writes = [];
-  for (const s of sensors) {
-    const c = cache.get(s.id);
-    let st = null;
-    if (c && c.started_at === run.started_at && c.offset_c === s.offset_c && (!c.last_ts || c.last_ts <= end)) {
-      try { st = JSON.parse(c.state); } catch { st = null; }
+async function runStatus(db, run, withSeries, opts = {}) {
+  return (await runStatusMany(db, [run], withSeries, opts))[0];
+}
+
+const ROLE_ORDER = { air: 0, floor: 1 };
+const sensorOrder = (a, b) =>
+  (a.id === STATION_SENSOR) - (b.id === STATION_SENSOR) ||
+  (ROLE_ORDER[a.role] ?? 2) - (ROLE_ORDER[b.role] ?? 2) ||
+  (a.label < b.label ? -1 : a.label > b.label ? 1 : 0);
+
+// Több kötés egyszerre, összesen legfeljebb 3 D1-hívással (a Free csomagban egy kérés legfeljebb
+// 50 D1-lekérdezést indíthat; a db.batch() egynek számít). Kötésenként külön lekérdezésekkel a
+// kötéslista már 7-8 kötésnél elérné a korlátot.
+async function runStatusMany(db, runs, withSeries, { useCache = true } = {}) {
+  if (!runs.length) return [];
+  const idsOf = runs.map((r) => JSON.parse(r.sensor_ids));
+  const allIds = [...new Set(idsOf.flat())];
+  const cacheRunIds = useCache ? runs.map((r) => r.id).filter(Boolean) : [];
+  const first = [allIds.length
+    ? db.prepare(`SELECT * FROM sensors WHERE id IN (${allIds.map(() => '?').join(',')})`).bind(...allIds)
+    : db.prepare('SELECT * FROM sensors WHERE 0')];
+  if (cacheRunIds.length) {
+    first.push(db.prepare(`SELECT * FROM run_sensor_cache WHERE run_id IN (${cacheRunIds.map(() => '?').join(',')})`).bind(...cacheRunIds));
+  }
+  const [sensRes, cacheRes] = await db.batch(first);
+  const sensorById = new Map(sensRes.results.map((x) => [x.id, x]));
+  const cache = new Map((cacheRes?.results || []).map((c) => [`${c.run_id}|${c.sensor_id}`, c]));
+
+  // 1. Minden (kötés, szenzor) párhoz az állapot és a lekérdezendő új mérések.
+  const jobs = [];
+  runs.forEach((run, i) => {
+    const end = run.ended_at || new Date().toISOString();
+    const sensors = idsOf[i].map((id) => sensorById.get(id)).filter(Boolean).sort(sensorOrder);
+    for (const s of sensors) {
+      const c = cache.get(`${run.id}|${s.id}`);
+      let st = null;
+      if (c && c.started_at === run.started_at && c.offset_c === s.offset_c && (!c.last_ts || c.last_ts <= end)) {
+        try { st = JSON.parse(c.state); } catch { st = null; }
+      }
+      const fresh = !st;
+      if (fresh) st = maturityInit(run.started_at);
+      const from = st.last ? st.last.ts : null;
+      jobs.push({ i, run, s, st, fresh, end, stmt: db.prepare(from
+        ? 'SELECT ts, temp FROM readings WHERE sensor_id = ? AND ts > ? AND ts <= ? ORDER BY ts'
+        : 'SELECT ts, temp FROM readings WHERE sensor_id = ? AND ts >= ? AND ts <= ? ORDER BY ts')
+        .bind(s.id, from || run.started_at, end) });
     }
-    const fresh = !st;
-    if (fresh) st = maturityInit(run.started_at);
-    const from = st.last ? st.last.ts : null;
-    const { results } = await db.prepare(from
-      ? 'SELECT ts, temp FROM readings WHERE sensor_id = ? AND ts > ? AND ts <= ? ORDER BY ts'
-      : 'SELECT ts, temp FROM readings WHERE sensor_id = ? AND ts >= ? AND ts <= ? ORDER BY ts')
-      .bind(s.id, from || run.started_at, end).all();
-    const added = maturityAdd(st, results.map((x) => ({ ts: x.ts, temp: x.temp + s.offset_c })),
+  });
+  const readRes = jobs.length ? await db.batch(jobs.map((j) => j.stmt)) : [];
+
+  // 2. Számítás, és a változott állapotok visszaírása egy csomagban.
+  const outs = runs.map(() => []);
+  const writes = [];
+  jobs.forEach((j, k) => {
+    const { run, s, st, fresh, end } = j;
+    const added = maturityAdd(st, readRes[k].results.map((x) => ({ ts: x.ts, temp: x.temp + s.offset_c })),
       { endTs: end, seriesStepMin: useCache ? 4 : 0 });
     if (useCache && run.id && (fresh || added)) {
       writes.push(db.prepare(`INSERT INTO run_sensor_cache (run_id, sensor_id, started_at, offset_c, last_ts, state)
@@ -840,9 +868,13 @@ async function runStatus(db, run, withSeries, { useCache = true } = {}) {
       hours_left: s.id !== STATION_SENSOR ? hoursToTarget(mt.eqAgeH, run.target_te_h, mt.lastTemp) : null,
     };
     if (withSeries) item.series = thin(mt.series, 600);
-    out.push(item);
-  }
+    outs[j.i].push(item);
+  });
   if (writes.length) await db.batch(writes);
+  return runs.map((run, i) => runSummary(run, idsOf[i], outs[i]));
+}
+
+function runSummary(run, ids, out) {
   // A döntést a legkevésbé érett próbatest adja. Ha a kötésben nincs próbatest, a doboz
   // leghidegebb (legkevésbé érett) levegő-szenzora; a kültéri állomás sosem.
   let specimens = out.filter((x) => x.role === 'specimen' && x.last_ts);
@@ -1019,11 +1051,14 @@ async function boxAirReadings(db, run) {
   const inRun = new Set(JSON.parse(run.sensor_ids));
   let use = all.filter((x) => inRun.has(x.id));
   if (!use.length) use = all;
+  // Egy csomagban (egy D1-hívás), hogy sok szenzornál se közelítsük az 50 lekérdezés/kérés korlátot.
+  const res = use.length ? await db.batch(use.map((x) =>
+    db.prepare('SELECT ts, temp FROM readings WHERE sensor_id = ? ORDER BY ts DESC LIMIT 1').bind(x.id))) : [];
   const out = [];
-  for (const x of use) {
-    const r = await db.prepare('SELECT ts, temp FROM readings WHERE sensor_id = ? ORDER BY ts DESC LIMIT 1').bind(x.id).first();
+  use.forEach((x, i) => {
+    const r = res[i].results[0];
     if (r) out.push({ sensor_id: x.id, ts: r.ts, temp: r.temp + x.offset_c });
-  }
+  });
   out.sensors = use;  // a vezérelt szenzorok az eltolásukkal (a Pi helyi tartalékvezérléséhez)
   return out;
 }

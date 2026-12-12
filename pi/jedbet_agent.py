@@ -164,8 +164,18 @@ def sensor_loop():
         time.sleep(max(5, SAMPLE_SEC - (time.time() - started)))
 
 
+FLUSH_RETRY = {"next": 0.0, "wait": 60.0}  # sikertelen felküldés után egyre ritkábban próbálunk
+
+
 def flush(con):
-    """A puffer felküldése, legrégebbivel kezdve, legfeljebb 500-asával."""
+    """A puffer felküldése, legrégebbivel kezdve, legfeljebb 500-asával.
+
+    Hiba után 1, 2, 4 … legfeljebb 30 percet vár a következő próbáig: ha a szerver
+    oldalon a tranzakció visszagörgetődik (pl. kimerült D1-keret), a percenként
+    újraküldött, egyre nagyobb puffer különben a napi írási keretet is elvinné.
+    """
+    if time.time() < FLUSH_RETRY["next"]:
+        return
     while True:
         batch = con.execute("SELECT sensor_id, ts, temp FROM pending ORDER BY ts LIMIT 500").fetchall()
         payload = {"readings": [{"sensor_id": s, "ts": t, "temp": v} for s, t, v in batch],
@@ -174,8 +184,11 @@ def flush(con):
             request("POST", "/device/readings", payload)
         except (urllib.error.URLError, OSError, ValueError) as e:
             n = con.execute("SELECT COUNT(*) FROM pending").fetchone()[0]
-            log(f"felküldés sikertelen ({e}); pufferben: {n}")
+            FLUSH_RETRY["next"] = time.time() + FLUSH_RETRY["wait"]
+            log(f"felküldés sikertelen ({e}); pufferben: {n}; újra {int(FLUSH_RETRY['wait'] // 60)} perc múlva")
+            FLUSH_RETRY["wait"] = min(FLUSH_RETRY["wait"] * 2, 1800)
             return
+        FLUSH_RETRY["wait"] = 60.0
         if batch:
             con.executemany("DELETE FROM pending WHERE sensor_id = ? AND ts = ?", [(s, t) for s, t, _ in batch])
             con.commit()

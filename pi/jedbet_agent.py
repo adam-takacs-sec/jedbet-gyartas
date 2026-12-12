@@ -362,6 +362,10 @@ def plugs_loop():
                 raise ValueError(f"váratlan válasz: {status}")
             last_err = None
             last_ok = time.time()
+            # A szerver él: a mérések felküldése ne várjon tovább (a szerveroldali vezérlés
+            # friss mérések nélkül lekapcsolná a fűtőt).
+            if FLUSH_RETRY["next"] > time.time():
+                FLUSH_RETRY["next"] = 0.0
             if local_mode:
                 log("szerver újra elérhető, helyi vezérlés VÉGE")
                 local_mode = False

@@ -23,7 +23,7 @@
     <!-- A Gyártás fül egyelőre rejtve; a kódja megvan. -->
     <button role="tab" data-tab="gyartas" hidden>Gyártás</button>
     <button role="tab" data-tab="most" aria-selected="true">Most</button>
-    <button role="tab" data-tab="nap">Napi lap</button>
+    <button role="tab" data-tab="nap">Naptár</button>
     <button role="tab" data-tab="erleles">Kötés</button>
     <button role="tab" data-tab="raktar">Raktár</button>
     <button role="tab" data-tab="munkak">Munkák</button>
@@ -75,6 +75,7 @@
     <!-- MOST -->
     <section id="tab-most" class="tab">
       <div id="most-next"></div>
+      <div class="card" id="most-tasks"></div>
       <div class="grid2">
         <div class="card" id="most-box"></div>
         <div class="card" id="most-week"></div>
@@ -108,8 +109,8 @@
     <!-- NAPI LAP -->
     <section id="tab-nap" class="tab" hidden>
       <div class="plan-bar">
+        <button class="btn sm" id="day-back" type="button" hidden>← Vissza</button>
         <div class="seg" role="group" aria-label="Nézet">
-          <button type="button" data-view="day">Nap</button>
           <button type="button" data-view="week">Hét</button>
           <button type="button" data-view="month">Hónap</button>
         </div>

@@ -633,3 +633,16 @@ label .lbl { display: block; }
 .step-grow .bar { max-width: 520px; }
 #tab-raktar .search { margin: 0 0 16px; padding: 0; max-width: none; }
 .step-note { margin-top: 10px; }
+
+/* Mai feladatok */
+.trow { display: grid; grid-template-columns: 44px 1fr auto auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.trow:first-of-type { border-top: 0; }
+.trow.done .trow-main b { color: var(--muted); text-decoration: line-through; }
+.trow.overdue { background: color-mix(in srgb, var(--danger) 8%, transparent); margin: 0 -16px; padding: 10px 16px; }
+.trow-qty { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tick { width: 40px; height: 40px; border-radius: 10px; border: 2px solid var(--line); background: var(--input); color: #fff; font: inherit; font-size: 1.2rem; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+span.tick { cursor: default; opacity: .7; }
+.tick.on { background: var(--ok); border-color: var(--ok); }
+.tick.part { background: var(--warn); border-color: var(--warn); color: #111; }
+#most-tasks h2 .small { font-weight: 600; margin-left: 6px; }
+@media (max-width: 520px) { .trow { gap: 8px; } .trow.overdue { grid-template-columns: 44px 1fr auto; } .trow .row-btns { grid-column: 2 / -1; } }

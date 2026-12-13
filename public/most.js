@@ -23,6 +23,8 @@ export function initMost(hooks) {
   st.hooks = hooks;
   $('#most-next').addEventListener('click', onNextClick);
   $('#most-box').addEventListener('click', onNextClick);
+  $('#most-tasks').addEventListener('click', onTaskClick);
+  document.addEventListener('tasks-changed', () => { if (!$('#tab-most').hidden) loadMost(); });
   initFinish();
   initDemold();
   setInterval(() => { if (!$('#tab-most').hidden && !document.hidden && !$('#finish-dialog').open && !$('#demold-dialog').open) loadMost(); }, 30000);
@@ -32,6 +34,7 @@ export async function loadMost() {
   const [d, s] = await Promise.all([api('/api/now'), api('/api/sensors', { quiet: true }).catch(() => ({ sensors: [] }))]);
   st.data = d; st.sensors = s.sensors || [];
   renderNext(d);
+  renderTasks(d);
   renderBox(d.box);
   renderWeek(d.week);
 }
@@ -107,6 +110,76 @@ async function onNextClick(e) {
     if (!confirm('Lezárod ezt a kötést? Ha ez vezérli a dobozt, a fűtés leáll.')) return;
     await api(`/api/curing/${b.dataset.run}`, { method: 'PATCH', body: { end: true } }); toast('Kötés lezárva'); loadMost();
   } else if (act === 'goto') st.hooks.showTab?.(b.dataset.tab);
+}
+
+// --- Mai feladatok ---
+const KIND = { ontes: 'Öntés', kiforgatas: 'Kiforgatás', mosas: 'Mosás / zsaluzás', telepites: 'Telepítés', egyeb: 'Egyéb' };
+function taskName(t) {
+  if (t.kind === 'ontes' || (t.kind === 'kiforgatas' && t.template)) return `${KIND[t.kind]}: ${t.template}`;
+  if (t.kind === 'telepites') return `Telepítés: ${t.job_name || '?'}${t.stage_name ? ' – ' + t.stage_name : ''}`;
+  if (t.kind === 'egyeb') return t.title || 'Egyéb';
+  return t.title ? `${KIND[t.kind]}: ${t.title}` : KIND[t.kind];
+}
+const qtyOf = (t) => {
+  const u = t.unit ? ` ${t.unit}` : '';
+  if (t.done_qty !== null && t.planned_qty !== null) return `${fmt(t.done_qty, 0)}/${fmt(t.planned_qty, 0)}${u}`;
+  if (t.done_qty !== null) return `${fmt(t.done_qty, 0)}${u}`;
+  if (t.planned_qty !== null) return `${fmt(t.planned_qty, 0)}${u}`;
+  return '';
+};
+function renderTasks(d) {
+  const row = (t, overdue) => {
+    const done = t.status === 'kesz';
+    const part = t.status === 'reszben';
+    const auto = t.kind === 'ontes';
+    const hint = auto ? (t.status === 'folyamatban' ? 'most öntitek' : done ? '' : 'az Öntés gombbal pipálódik')
+      : t.kind === 'kiforgatas' && !done ? 'a Kiforgatás gombbal pipálódik' : '';
+    const check = auto
+      ? `<span class="tick ${done ? 'on' : part ? 'part' : ''}" aria-hidden="true">${done ? '✓' : part ? '½' : ''}</span>`
+      : `<button class="tick ${done ? 'on' : part ? 'part' : ''}" data-tick="${t.id}" type="button" aria-label="${done ? 'Visszavonás' : 'Kész'}: ${esc(taskName(t))}">${done ? '✓' : part ? '½' : ''}</button>`;
+    return `<div class="trow ${done ? 'done' : ''} ${overdue ? 'overdue' : ''}">
+      ${check}
+      <div class="trow-main"><b>${esc(taskName(t))}</b>${t.unplanned ? ' <span class="muted small">(plusz)</span>' : ''}
+        <div class="muted small">${[overdue ? `<span class="neg">elmaradt · ${t.day.slice(5).replace('-', '.')}.</span>` : '', hint, t.note ? esc(t.note) : ''].filter(Boolean).join(' · ')}</div></div>
+      <span class="trow-qty">${qtyOf(t)}</span>
+      ${overdue ? `<span class="row-btns"><button class="btn sm" data-tick="${t.id}" type="button">Kész lett</button><button class="btn sm" data-today="${t.id}" type="button">Mára</button></span>`
+        : `<button class="btn sm ghost" data-edit="${t.id}" type="button" aria-label="Szerkesztés">✎</button>`}
+    </div>`;
+  };
+  const list = d.tasks;
+  const doneN = list.filter((t) => t.status === 'kesz').length;
+  $('#most-tasks').innerHTML = `<div class="card-head"><h2>Mai feladatok${list.length ? ` <span class="muted small">${doneN}/${list.length} kész</span>` : ''}</h2>
+      <button class="btn sm" data-add type="button">+ Feladat</button></div>
+    ${d.overdue.map((t) => row(t, true)).join('')}
+    ${list.map((t) => row(t, false)).join('') || (d.overdue.length ? '' : '<p class="muted small">Mára nincs feladat. A Naptárban előre tervezhetsz.</p>')}`;
+}
+async function onTaskClick(e) {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const all = [...st.data.tasks, ...st.data.overdue];
+  const t = all.find((x) => x.id === +(b.dataset.tick || b.dataset.today || b.dataset.edit));
+  if (b.dataset.add !== undefined) return st.hooks.openTaskForm?.('plan', st.data.today);
+  if (b.dataset.edit) return st.hooks.openTaskForm?.({ edit: t });
+  if (b.dataset.today) {
+    await api(`/api/tasks/${t.id}`, { method: 'PATCH', body: { day: st.data.today } }); toast('Áttéve mára'); return loadMost();
+  }
+  if (b.dataset.tick) {
+    if (t.status === 'kesz') {
+      await api(`/api/tasks/${t.id}`, { method: 'PATCH', body: { status: 'terv', done_qty: null } });
+    } else {
+      let body = { status: 'kesz' };
+      if (t.planned_qty !== null && t.unit) {
+        const v = prompt(`${taskName(t)}: mennyi lett kész (${t.unit})?`, fmt(t.planned_qty, 0));
+        if (v === null) return;
+        const n = parseFloat(String(v).replace(',', '.'));
+        if (!Number.isFinite(n) || n < 0) { toast('Érvénytelen szám', true); return; }
+        body = { status: n >= t.planned_qty ? 'kesz' : n > 0 ? 'reszben' : 'nem', done_qty: n };
+      }
+      await api(`/api/tasks/${t.id}`, { method: 'PATCH', body });
+      toast('Kész ✓');
+    }
+    loadMost();
+  }
 }
 
 // --- Kötődoboz ---

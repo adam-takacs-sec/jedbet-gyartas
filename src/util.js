@@ -1,7 +1,7 @@
 // Közös segédfüggvények a Worker moduljainak.
 
 export const TZ = 'Europe/Budapest';
-export const TEMPLATES = ['Végoszlop', 'Középoszlop', 'Mediterrán', 'Homokkő', 'Hullám'];
+export const TEMPLATES = ['Végoszlop', 'Középoszlop', 'Rakott', 'Mediterrán', 'Homokkő', 'Hullám'];
 export const PANEL_TEMPLATES = TEMPLATES.filter((t) => !t.endsWith('oszlop'));
 
 export class HttpError extends Error {

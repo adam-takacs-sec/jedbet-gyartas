@@ -10,7 +10,9 @@ const ns = {
   jobs: [], plan: null,
   worker: null, showInactive: false,
 };
-try { ns.view = localStorage.getItem('napView') || 'day'; } catch {}
+// Naptár: a hét az alap nézet; a nap nézet csak egy napra kattintva nyílik meg (részletek).
+try { ns.view = localStorage.getItem('napView') || 'week'; } catch {}
+if (ns.view === 'day') ns.view = 'week';
 
 const STATUS = {
   terv: ['Terv', 'plan'], folyamatban: ['Folyamatban', 'wait'], kesz: ['Kész', 'ready'],
@@ -65,6 +67,7 @@ export async function initNap(config) {
 // ===================================================================
 export function loadNap() {
   $$('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === ns.view)));
+  $('#day-back').hidden = ns.view !== 'day';
   $('#view-day').hidden = ns.view !== 'day';
   $('#view-week').hidden = ns.view !== 'week';
   $('#view-month').hidden = ns.view !== 'month';
@@ -72,9 +75,10 @@ export function loadNap() {
   return ns.view === 'week' ? loadWeek() : ns.view === 'month' ? loadMonth() : loadDay();
 }
 function setView(v, day) {
+  if (v === 'day' && ns.view !== 'day') ns.prevView = ns.view;
   ns.view = v;
   if (day) ns.day = day;
-  try { localStorage.setItem('napView', v); } catch {}
+  if (v !== 'day') try { localStorage.setItem('napView', v); } catch {}
   ns.finishing = null; ns.editingLog = null;
   loadNap();
 }
@@ -85,6 +89,7 @@ $('#nav-next').addEventListener('click', () => setView(ns.view, step(1)));
 $('#nav-today').addEventListener('click', () => setView(ns.view, ns.cfg.today));
 $('#day-date').addEventListener('change', (e) => e.target.value && setView(ns.view, e.target.value));
 const reload = () => loadNap();
+$('#day-back').addEventListener('click', () => setView(ns.prevView || 'week'));
 
 // ===================================================================
 // Nap
@@ -105,37 +110,19 @@ async function loadDay() {
   $('#lf-worker').innerHTML = opts(d.workers.map((w) => [w.id, w.name]), null, 'Válassz…');
 }
 
+// Nincs napindítás és napzárás: a jövő terv, a mai és a múltbeli nap végrehajtás.
 function dayState(d) {
-  if (d.closed_at) return 'closed';
-  if (d.started_at) return 'running';
-  return 'plan';
+  return d.day > d.today ? 'plan' : 'running';
 }
 
 function renderHero(d) {
   const st = dayState(d);
   const s = d.summary;
-  const isToday = d.day === d.today;
   const c = completion(d.tasks);
   const pct = c === null ? null : Math.round(c * 100);
-  const startMin = isoMin(d.started_at);
   const planned = d.tasks.filter((t) => !t.unplanned);
-  let head, action = '';
-  if (st === 'plan') {
-    const pour = s.poured_planned ? ` · öntés ${s.poured_planned} db` : '';
-    head = `<div class="hero-big">${isToday ? 'Mai terv' : d.day > d.today ? 'Terv' : 'Nem indított nap'}</div>
-      <div class="muted">${planned.length ? `${planned.length} feladat${pour}` : 'Még nincs feladat. Vedd fel, mit csináltok aznap.'}</div>`;
-    if (d.day <= d.today) action = `<button class="btn primary hero-btn" id="hero-start" type="button">▶ Nap indítása</button>`;
-  } else if (st === 'running') {
-    const elapsed = isToday && startMin !== null ? dur(toMin(nowHHMM()) - startMin) : '';
-    head = `<div class="hero-big"><span class="pulse"></span>Fut a nap</div>
-      <div class="muted">Indult ${hhmm(d.started_at)}${elapsed ? ` · <b class="clock">${elapsed}</b>` : ''}</div>`;
-    action = `<button class="btn success hero-btn" id="hero-close" type="button">■ Napzárás</button>`;
-  } else {
-    const len = startMin !== null && d.closed_at.slice(0, 10) <= d.day ? ` · ${dur(isoMin(d.closed_at) - startMin)}` : '';
-    head = `<div class="hero-big">✓ Lezárva</div>
-      <div class="muted">${d.started_at ? `${hhmm(d.started_at)} – ` : ''}${hhmm(d.closed_at)}${len}${d.note ? ` · ${esc(d.note)}` : ''}</div>`;
-    action = `<button class="btn sm" id="hero-reopen" type="button">Újranyitás</button>`;
-  }
+  const head = `<div class="hero-big">${d.day === d.today ? 'Ma' : st === 'plan' ? 'Terv' : 'Elmúlt nap'}</div>
+    <div class="muted">${planned.length ? `${planned.length} tervezett feladat${s.poured_planned ? ` · öntés ${s.poured_planned} db` : ''}` : 'Nincs tervezett feladat.'}</div>`;
   let body = '';
   if (st !== 'plan') {
     const stats = [`<span>Öntve <b>${s.poured}</b>${s.poured_planned ? `<small>/${s.poured_planned}</small>` : ''}</span>`];
@@ -148,8 +135,8 @@ function renderHero(d) {
       <div class="bar big ${pct >= 100 ? 'done' : ''}"><i style="width:${pct}%"></i></div></div>` : ''}
       <div class="hero-stats">${stats.join('')}</div>${timelineHtml(d)}`;
   }
-  $('#day-hero').className = `card hero hero-${st}`;
-  $('#day-hero').innerHTML = `<div class="hero-main"><div class="hero-state">${head}</div>${action}</div>${body}`;
+  $('#day-hero').className = `card hero hero-${st === 'plan' ? 'plan' : 'closed'}`;
+  $('#day-hero').innerHTML = `<div class="hero-main"><div class="hero-state">${head}</div></div>${body}`;
 }
 
 // Idővonal: a nap, a munkások jelenléte és az öntések, egy „most” jelzővel.
@@ -172,7 +159,7 @@ function timelineHtml(d) {
   for (const r of rows) if (r.open && r.from !== null && (r.to === null || r.to - r.from < 5)) r.to = r.from + 5;
   const valid = rows.filter((r) => r.from !== null && r.to !== null && r.to > r.from);
   if (!valid.length) {
-    return d.started_at || d.logs.length ? '' : '<p class="muted small tl-empty">Az idővonal a nap indításával és a munkások érkezésével telik meg.</p>';
+    return '';
   }
   let lo = Math.min(6 * 60, ...valid.map((r) => r.from));
   let hi = Math.max(17 * 60, ...valid.map((r) => r.to), now ?? 0);
@@ -187,22 +174,6 @@ function timelineHtml(d) {
     ${now !== null && now >= lo && now <= hi ? `<div class="tl-now" style="--x:${pos(now)}"><span>${nowHHMM()}</span></div>` : ''}
   </div>`;
 }
-
-$('#day-hero').addEventListener('click', async (e) => {
-  if (e.target.closest('#hero-start')) {
-    const d = ns.data;
-    let at = null;
-    if (d.day !== d.today) {
-      const t = prompt('Mikor indult a nap? (ÓÓ:PP)', '07:00');
-      if (!t) return;
-      at = toIso(d.day, t);
-    }
-    await api('/api/day/start', { method: 'POST', body: { date: d.day, at } });
-    toast('A nap elindult'); loadDay();
-  }
-  if (e.target.closest('#hero-close')) openClose();
-  if (e.target.closest('#hero-reopen')) { await api('/api/day/reopen', { method: 'POST', body: { date: ns.data.day } }); loadDay(); }
-});
 
 function taskName(t) {
   const k = ns.cfg.kinds[t.kind].label;
@@ -241,7 +212,7 @@ function taskHtml(t, d) {
     t.note ? esc(t.note) : '',
   ].filter(Boolean).join(' · ');
   let right;
-  if (t.status === 'terv' && t.kind === 'ontes') right = `<button class="btn primary sm" data-start="${t.id}">▶ Indítás</button>`;
+  if (t.status === 'terv' && t.kind === 'ontes') right = d.day === d.today ? `<span class="badge plan">a Most fülön indul</span>` : `<button class="btn sm" data-finish="${t.id}">Lezárás</button>`;
   else if (t.status === 'folyamatban') right = `<button class="btn success sm" data-finish="${t.id}">■ Lezárás</button>`;
   else if (t.status === 'terv') right = `<button class="btn sm" data-finish="${t.id}">Lezárás</button>`;
   else right = `<span class="badge ${STATUS[t.status][1]}">${STATUS[t.status][0]}</span>`;
@@ -342,7 +313,7 @@ $('#tasks').addEventListener('submit', async (e) => {
 });
 
 // --- Feladat felvétele / szerkesztése (felugró ablak; nap-, hét- és hónapnézetből is) ---
-async function openTaskForm(mode, day = ns.day) {
+export async function openTaskForm(mode, day = ns.day) {
   // A projektek a szakaszaikkal (telepítésnél a szakasz kiválasztásához).
   ns.jobs = (await api('/api/jobs')).filter((j) => j.status === 'Aktív' || j.id === mode.edit?.job_id);
   ns.taskMode = mode;
@@ -408,7 +379,9 @@ $('#task-form').addEventListener('submit', async (e) => {
       [mode === 'extra' ? 'done_qty' : 'planned_qty']: f.qty.value } });
   }
   $('#task-dialog').close();
-  toast('Mentve'); reload();
+  toast('Mentve');
+  document.dispatchEvent(new CustomEvent('tasks-changed'));
+  if (!$('#tab-nap').hidden) reload();
 });
 
 // --- Munkások aznap ---
@@ -517,16 +490,14 @@ $('#day-close').addEventListener('click', async () => {
 // ===================================================================
 function dayClass(x, today) {
   const planned = x.tasks.filter((t) => !t.unplanned);
-  if (x.closed_at) {
-    if (!planned.length) return 'done';
-    const c = completion(x.tasks);
-    return c >= 0.999 ? 'done' : c > 0 ? 'part' : 'miss';
-  }
-  if (x.started_at) return 'running';
-  if (x.day < today && planned.length) return 'open';
-  return planned.length ? 'plan' : 'empty';
+  if (!planned.length) return x.day <= today && x.tasks.length ? 'done' : 'empty';
+  const c = completion(x.tasks);
+  if (c >= 0.999) return 'done';
+  if (x.day > today) return 'plan';
+  if (x.day === today) return 'running';
+  return c > 0 ? 'part' : 'miss';
 }
-const DAY_STATE_TEXT = { done: '✓ lezárva', part: '✓ lezárva', miss: '✓ lezárva', running: '● fut', open: 'nincs lezárva', plan: 'terv', empty: '' };
+const DAY_STATE_TEXT = { done: '✓ kész', part: 'részben', miss: 'elmaradt', running: 'ma', plan: 'terv', empty: '' };
 
 function periodSummary(days, el) {
   const sum = (f) => days.reduce((a, x) => a + (Number(f(x.summary)) || 0), 0);

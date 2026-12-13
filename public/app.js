@@ -1,7 +1,7 @@
 // JEDBET gyártási felület
 
 import { $, $$, esc, fmt, fmtTime, ago, api, toast, formData, ft, hhmm } from './lib.js';
-import { initNap, loadNap, loadWorkers } from './nap.js';
+import { initNap, loadNap, loadWorkers, openTaskForm } from './nap.js';
 import { initJobs, loadJobs } from './munkak.js';
 import { initMost, loadMost } from './most.js';
 
@@ -865,7 +865,7 @@ async function loadWeather() {
   initJobs(state.config);
   $('#pallet-filter').innerHTML = '<option value="">Minden státusz</option>' + state.config.palletStatuses.map((s) => `<option>${esc(s)}</option>`).join('');
   await initNap(state.config);
-  initMost({ printPalletLabels, showTab });
+  initMost({ printPalletLabels, showTab, openTaskForm });
   // Megnyitáskor mindig a Most fül (a ?tab=… felülírja, pl. a műhelykijelzőn).
   let tab = new URLSearchParams(location.search).get('tab') || 'most';
   if (!$(`.tabs button[data-tab="${tab}"]`) || $(`.tabs button[data-tab="${tab}"]`).hidden) tab = 'most';

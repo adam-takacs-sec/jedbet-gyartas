@@ -30,12 +30,16 @@ export async function routeNow(request, env, url, user, p, m, h) {
   if (p === '/api/now' && m === 'GET') {
     const today = localDate(new Date());
     const from = mondayOf(today), to = addDays(from, 6);
-    const [{ results: runs }, { results: weekTasks }, pour, { results: lastTpl }] = await db.batch([
+    const [{ results: runs }, { results: weekTasks }, pour, { results: lastTpl }, tasks] = await db.batch([
       db.prepare('SELECT * FROM curing_runs WHERE ended_at IS NULL ORDER BY started_at'),
       db.prepare(`SELECT day, SUM(done_qty) AS n FROM tasks WHERE kind = 'ontes' AND day >= ? AND day <= ? GROUP BY day`).bind(from, to),
       db.prepare(`SELECT * FROM tasks WHERE kind = 'ontes' AND status = 'folyamatban' ORDER BY started_at DESC, id DESC LIMIT 1`),
       db.prepare(`SELECT template FROM tasks WHERE kind = 'ontes' AND done_qty > 0 AND template IS NOT NULL ORDER BY id DESC LIMIT 40`),
-    ]).then((res) => [res[0], res[1], res[2].results[0] || null, res[3]]);
+      db.prepare(`SELECT t.*, j.name AS job_name, st.stage_name FROM tasks t LEFT JOIN jobs j ON j.id = t.job_id
+        LEFT JOIN job_stages st ON st.id = t.stage_id
+        WHERE t.day = ? OR (t.day < ? AND t.day >= ? AND t.status = 'terv' AND t.unplanned = 0)
+        ORDER BY t.day, t.unplanned, t.sort, t.id`).bind(today, today, addDays(today, -14)),
+    ]).then((res) => [res[0], res[1], res[2].results[0] || null, res[3], res[4].results]);
 
     let runList = [];
     if (runs.length) {
@@ -74,6 +78,7 @@ export async function routeNow(request, env, url, user, p, m, h) {
       runs: runList,
       box: await h.boxState(db),
       week: { from, to, days, poured: weekPoured, value: weekPoured * ELEMENT_VALUE_FT, goal: WEEK_GOAL_FT, element_value: ELEMENT_VALUE_FT },
+      tasks: tasks.filter((t) => t.day === today), overdue: tasks.filter((t) => t.day < today),
       templates: TEMPLATES, panel_templates: PANEL_TEMPLATES, favorite,
     });
   }
@@ -165,6 +170,19 @@ export async function routeNow(request, env, url, user, p, m, h) {
     if (run.ended_at) bad('Ez a kötés már le van zárva');
     const items = Array.isArray(b.items) ? b.items : [];
     const rows = await h.createPallets(db, run, items.map((x) => ({ template: x.template, count: x.count, note: '' })), null, user);
+    // A mára tervezett kiforgatás feladat magától pipálódik (a minta szerint, ha meg van adva).
+    const today = localDate(new Date());
+    const { results: dTasks } = await db.prepare(`SELECT * FROM tasks WHERE day = ? AND kind = 'kiforgatas' AND status IN ('terv','folyamatban','reszben') ORDER BY sort, id`).bind(today).all();
+    const upd = [];
+    for (const t of dTasks) {
+      const n = rows.filter((x) => !t.template || x.template === t.template).reduce((a, x) => a + x.panel_count, 0);
+      if (!n) continue;
+      const done = (t.done_qty || 0) + n;
+      upd.push(db.prepare(`UPDATE tasks SET done_qty = ?, status = ?, ended_at = ? WHERE id = ?`)
+        .bind(done, t.planned_qty === null || done >= t.planned_qty ? 'kesz' : 'reszben', new Date().toISOString(), t.id));
+      if (!t.template) break; // egy általános kiforgatás feladat viszi az összeset
+    }
+    if (upd.length) await db.batch(upd);
     let closed = false;
     if (b.close) {
       await db.prepare('UPDATE curing_runs SET ended_at = ? WHERE id = ? AND ended_at IS NULL').bind(new Date().toISOString(), run.id).run();

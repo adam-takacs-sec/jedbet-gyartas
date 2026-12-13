@@ -41,7 +41,7 @@ export async function loadMost() {
 // --- A következő lépés ---
 function renderNext(d) {
   const cards = [];
-  const ready = d.runs.filter((r) => r.ready && sumObj(r.remaining) > 0);
+  const ready = d.runs.filter((r) => r.ready && (sumObj(r.remaining) > 0 || !r.poured_total));
   if (d.pour) {
     cards.push(`<div class="card step step-run">
       <div class="step-main"><div><div class="step-kicker">Öntés folyik</div>
@@ -53,7 +53,7 @@ function renderNext(d) {
   for (const r of ready) {
     cards.push(`<div class="card step step-ready">
       <div class="step-main"><div><div class="step-kicker">Kiforgatható</div>
-        <div class="step-title">${esc(breakdown(r.remaining))}</div>
+        <div class="step-title">${r.poured_total ? esc(breakdown(r.remaining)) : `Kötés: ${esc(r.name)}`}</div>
         <div class="muted small">Öntve ${fmtDay(r.started_at)} · ${Math.round((Date.now() - Date.parse(r.started_at)) / 3600000)} órája · elérte a küszöböt</div></div>
         <button class="btn success step-btn" data-act="demold" data-run="${r.id}" type="button">Kiforgatás</button></div></div>`);
   }

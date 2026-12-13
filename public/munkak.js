@@ -10,7 +10,7 @@ const js = {
 try { js.filter = localStorage.getItem('jobFilter') ?? 'Aktív'; } catch {}
 
 const RED = '#d62828';
-const TPL_ACCENT = { 'Rakott': '#8f9296', 'Mediterrán': '#d4a72c', 'Homokkő': '#c06b3e', 'Hullám': '#3d8fd1' };
+const TPL_ACCENT = { 'Rakottkő': '#c06b3e' };
 // Oldalak: a szakasz kezdése a sarokból mérve – É és D a bal (nyugati) saroktól, K és Ny a felső (északi) saroktól.
 const SIDES = [
   { i: 0, name: 'Észak', adj: 'északi', short: 'É', from: 'a bal (nyugati) saroktól', dx: 1, dy: 0, nx: 0, ny: -1 },

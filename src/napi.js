@@ -81,7 +81,8 @@ export function summarize(tasks, logs, demolded = 0) {
 async function demoldedByDay(db, fromDay, toDay) {
   // A raklapok kiforgatási idejét UTC-ben tároljuk; helyi nap szerint csoportosítunk.
   const { results } = await db.prepare(
-    `SELECT demolded_at, panel_count, template, run_id FROM pallets WHERE demolded_at >= ? AND demolded_at < ?`)
+    `SELECT pp.demolded_at, pp.count AS panel_count, p.template, pp.run_id FROM pallet_parts pp JOIN pallets p ON p.id = pp.pallet_id
+     WHERE pp.demolded_at >= ? AND pp.demolded_at < ?`)
     .bind(`${addDays(fromDay, -1)}T00:00:00Z`, `${addDays(toDay, 2)}T00:00:00Z`).all();
   const out = {};
   for (const p of results) {
@@ -118,7 +119,7 @@ export async function boxOccupant(db) {
   const { results } = await db.prepare(
     `SELECT r.id, r.name,
        (SELECT COALESCE(SUM(done_qty),0) FROM tasks WHERE run_id = r.id AND kind = 'ontes') AS poured,
-       (SELECT COALESCE(SUM(panel_count),0) FROM pallets WHERE run_id = r.id) AS out
+       (SELECT COALESCE(SUM(count),0) FROM pallet_parts WHERE run_id = r.id) AS out
      FROM curing_runs r WHERE r.ended_at IS NULL ORDER BY r.started_at`).all();
   // Darabszám nélküli (kézzel indított) kötés addig foglalt, amíg nincs belőle raklap.
   const busy = results.filter((x) => (x.poured > 0 ? x.out < x.poured : x.out === 0));

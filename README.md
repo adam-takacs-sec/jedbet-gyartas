@@ -28,6 +28,7 @@ Pi (jedbet_agent.py) ── HTTPS ───────┘  /device/readings, /d
 - Öntés kész: darab mintánként (+/−); ebből lezárulnak a feladatok, indul a kötés minden aktív szenzorral (48 h küszöb), és a doboz automatikája átáll rá.
 - Kiforgatás: a sablonban maradt darabokból javaslat (panel 12-esével raklapra, oszlop darabra), átírható; egy gombbal rögzít, címkét nyomtat, és ha minden kint van, lezárja a kötést.
 - Mellette: kötődoboz most, heti cél (6 000 Ft/öntött elem, 750 000 Ft/hét, napi 25 elem vonallal), sablonban lévő kötések.
+- Kiforgatáskor előbb a nem teli (12 alatti, raktáron lévő) raklapok egészülnek ki ugyanabból a mintából, utána új raklapok; a kiegészített raklap új címkét kap. A raklap kötésenkénti részeit a `pallet_parts` tábla tartja (a kötés kiürülését ebből számoljuk).
 - API: `GET /api/now`, `POST /api/now/pour-start`, `/api/now/pour-finish`, `/api/now/pour-cancel`, `/api/now/demold/:id` (`src/now.js`).
 
 ## Napi lap

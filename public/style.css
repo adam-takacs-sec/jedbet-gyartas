@@ -646,3 +646,7 @@ span.tick { cursor: default; opacity: .7; }
 .tick.part { background: var(--warn); border-color: var(--warn); color: #111; }
 #most-tasks h2 .small { font-weight: 600; margin-left: 6px; }
 @media (max-width: 520px) { .trow { gap: 8px; } .trow.overdue { grid-template-columns: 44px 1fr auto; } .trow .row-btns { grid-column: 2 / -1; } }
+
+.counter.topup { grid-template-columns: 1fr 58px 44px 72px 44px 36px; background: color-mix(in srgb, var(--info) 10%, transparent); border-radius: 8px; padding: 6px 0 6px 10px; }
+.topup-name { line-height: 1.25; }
+@media (max-width: 480px) { #demold-rows .counter.topup { grid-template-columns: 52px 1fr 52px 36px; padding: 8px; } .topup-name { grid-column: 1 / -1; } #demold-rows .counter.topup .counter-tag { display: none; } }

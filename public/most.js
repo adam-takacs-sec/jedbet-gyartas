@@ -282,7 +282,9 @@ function initDemold() {
   dlg.addEventListener('change', demoldTotals);
   $('#demold-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const items = $$('#demold-rows .counter').map((c) => ({ template: c.querySelector('select').value, count: parseInt(c.querySelector('input').value, 10) || 0 }))
+    const items = $$('#demold-rows .counter').map((c) => (c.dataset.pallet
+      ? { pallet_id: +c.dataset.pallet, template: c.dataset.template, count: parseInt(c.querySelector('input').value, 10) || 0 }
+      : { template: c.querySelector('select').value, count: parseInt(c.querySelector('input').value, 10) || 0 }))
       .filter((x) => x.count > 0);
     if (!items.length) { toast('Nincs mit rögzíteni', true); return; }
     const r = demoldRun;
@@ -293,11 +295,21 @@ function initDemold() {
       const res = await api(`/api/now/demold/${r.id}`, { method: 'POST', body: { items, close: $('#demold-close').checked } });
       $('#demold-dialog').close();
       const labels = res.pallets.filter((p) => !isPost(p.template));
-      toast(`${res.pallets.length} tétel rögzítve${res.closed ? ', kötés lezárva' : ''}`);
+      toast(`${res.created ? `${res.created} új tétel` : ''}${res.created && res.topped ? ' + ' : ''}${res.topped ? `${res.topped} raklap kiegészítve` : ''}${res.closed ? ', kötés lezárva' : ''}`);
       loadMost();
       if ($('#demold-print').checked && labels.length) await st.hooks.printPalletLabels?.(labels);
     } finally { btn.disabled = false; }
   });
+}
+// Meglévő, nem teli raklap kiegészítése: a minta adott, csak a darab állítható.
+function topUpRow(p, n) {
+  return `<div class="counter topup" data-pallet="${p.id}" data-template="${esc(p.template)}">
+    <span class="topup-name"><b>${esc(p.serial)}</b> kiegészítése<br><span class="muted small">${esc(p.template)} · most ${p.panel_count} db van rajta</span></span>
+    <span class="counter-tag">+ db</span>
+    <button type="button" data-d="-1" aria-label="Kevesebb">−</button>
+    <input type="number" inputmode="numeric" min="0" step="1" value="${n}" aria-label="Darab">
+    <button type="button" data-d="1" aria-label="Több">+</button>
+    <button type="button" class="x" data-del-row aria-label="Sor törlése">✕</button></div>`;
 }
 function demoldRow(tpl, n) {
   const post = isPost(tpl);
@@ -316,15 +328,21 @@ function openDemold(runId) {
   const rows = [];
   const rem = r.poured_total ? r.remaining : { [st.data.favorite]: PALLET_SIZE };
   // Panelek 12-es raklapokra osztva, oszlopok mintánként egy sorban (címke nélkül).
-  for (const [t, n] of Object.entries(rem).sort(([a], [b]) => isPost(a) - isPost(b))) {
+  for (let [t, n] of Object.entries(rem).sort(([a], [b]) => isPost(a) - isPost(b))) {
     if (isPost(t)) { rows.push(demoldRow(t, n)); continue; }
+    // Előbb a félig teli raklapok kiegészítése (ugyanabból a mintából), utána új raklapok.
+    for (const p of (st.data.open_pallets || []).filter((x) => x.template === t)) {
+      if (n <= 0) break;
+      const add = Math.min(n, PALLET_SIZE - p.panel_count);
+      if (add > 0) { rows.push(topUpRow(p, add)); n -= add; }
+    }
     const full = Math.floor(n / PALLET_SIZE), rest = n % PALLET_SIZE;
     for (let i = 0; i < full; i++) rows.push(demoldRow(t, PALLET_SIZE));
     if (rest) rows.push(demoldRow(t, rest));
   }
   $('#demold-title').textContent = `Kiforgatás · öntve ${fmtDay(r.started_at)}`;
   $('#demold-info').innerHTML = r.poured_total
-    ? `Sablonban: <b>${esc(breakdown(r.remaining))}</b>. Javaslat: panel ${PALLET_SIZE}-esével raklapra, oszlop darabra. Írd át, ha máshogy rakjátok.`
+    ? `Sablonban: <b>${esc(breakdown(r.remaining))}</b>. Javaslat: előbb a félig teli raklapok kiegészítése, utána panel ${PALLET_SIZE}-esével új raklapra, oszlop darabra. Írd át, ha máshogy rakjátok.`
     : 'Ennél a kötésnél nincs rögzítve, mennyit öntöttetek. Add meg a raklapokat.';
   $('#demold-warn').hidden = r.ready;
   $('#demold-warn').textContent = r.ready ? '' : `Figyelem: még csak ${Math.round(r.progress * 100)}%${r.hours_left !== null ? `, kb. ${fmt(r.hours_left, 0)} óra van hátra` : ''}.`;
@@ -335,12 +353,14 @@ function openDemold(runId) {
 }
 function demoldTotals() {
   const rows = $$('#demold-rows .counter').map((c) => {
+    const n = parseInt(c.querySelector('input').value, 10) || 0;
+    if (c.dataset.pallet) return { t: c.dataset.template, n, topup: true };
     const t = c.querySelector('select').value;
     c.querySelector('.counter-tag').textContent = isPost(t) ? 'darab' : 'raklap';
-    return { t, n: parseInt(c.querySelector('input').value, 10) || 0 };
+    return { t, n };
   });
   const total = rows.reduce((a, x) => a + x.n, 0);
-  const labels = rows.filter((x) => x.n > 0 && !isPost(x.t)).length;
+  const labels = rows.filter((x) => x.n > 0 && !isPost(x.t)).length; // a kiegészített raklap is új címkét kap (új darabszám)
   const r = demoldRun;
   const left = r?.poured_total ? sumObj(r.remaining) - total : null;
   const all = left !== null && left <= 0;

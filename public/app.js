@@ -360,7 +360,7 @@ function runHtml(r) {
   const gaps = r.sensors.flatMap((s) => s.gaps.map((g) => ({ ...g, label: s.label })));
   const left = r.ready ? 'elérte' : r.hours_left === null ? '–' : `kb. ${fmt(r.hours_left, 0)} óra (a mostani hőmérséklettel)`;
   const pals = (state.pallets || []).filter((p) => p.run_id === r.id);
-  const total = pals.reduce((a, p) => a + p.panel_count, 0);
+  const total = r.demolded_count ?? pals.reduce((a, p) => a + p.panel_count, 0);
   return `<div class="run" data-run="${r.id}">
     <div class="run-head"><div><div class="run-title">${esc(r.name)}</div>
       <div class="muted small">Öntés vége: ${fmtTime(r.started_at)}${r.ended_at ? ` · lezárva: ${fmtTime(r.ended_at)}` : ''}</div></div>

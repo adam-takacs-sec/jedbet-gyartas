@@ -6,6 +6,7 @@ import { createRun, ensureBoxFree } from './napi.js';
 
 export const ELEMENT_VALUE_FT = 6000;      // egy öntött elem értéke
 export const WEEK_GOAL_FT = 750000;        // heti cél
+export const PALLET_FULL = 12;            // ennyi panel fér egy raklapra
 
 const addDays = (day, n) => {
   const d = new Date(`${day}T12:00:00Z`);
@@ -47,7 +48,8 @@ export async function routeNow(request, env, url, user, p, m, h) {
       const qs = ids.map(() => '?').join(',');
       const [{ results: poured }, { results: demolded }] = await db.batch([
         db.prepare(`SELECT run_id, template, SUM(done_qty) AS n FROM tasks WHERE kind = 'ontes' AND run_id IN (${qs}) GROUP BY run_id, template`).bind(...ids),
-        db.prepare(`SELECT run_id, template, SUM(panel_count) AS n, COUNT(*) AS pallets FROM pallets WHERE run_id IN (${qs}) GROUP BY run_id, template`).bind(...ids),
+        db.prepare(`SELECT pp.run_id, p.template, SUM(pp.count) AS n FROM pallet_parts pp JOIN pallets p ON p.id = pp.pallet_id
+          WHERE pp.run_id IN (${qs}) GROUP BY pp.run_id, p.template`).bind(...ids),
       ]);
       const st = await h.runStatusMany(db, runs, false);
       runList = st.map((s) => {
@@ -78,6 +80,9 @@ export async function routeNow(request, env, url, user, p, m, h) {
       runs: runList,
       box: await h.boxState(db),
       week: { from, to, days, poured: weekPoured, value: weekPoured * ELEMENT_VALUE_FT, goal: WEEK_GOAL_FT, element_value: ELEMENT_VALUE_FT },
+      open_pallets: (await db.prepare(`SELECT id, serial, template, panel_count FROM pallets
+        WHERE status = 'Raktáron' AND panel_count < ? AND template NOT LIKE '%oszlop' ORDER BY id`).bind(PALLET_FULL).all()).results,
+      pallet_full: PALLET_FULL,
       tasks: tasks.filter((t) => t.day === today), overdue: tasks.filter((t) => t.day < today),
       templates: TEMPLATES, panel_templates: PANEL_TEMPLATES, favorite,
     });
@@ -169,13 +174,19 @@ export async function routeNow(request, env, url, user, p, m, h) {
     if (!run) bad('Nincs ilyen kötés');
     if (run.ended_at) bad('Ez a kötés már le van zárva');
     const items = Array.isArray(b.items) ? b.items : [];
-    const rows = await h.createPallets(db, run, items.map((x) => ({ template: x.template, count: x.count, note: '' })), null, user);
+    // Először a meglévő, nem teli raklapok kiegészítése, utána az új raklapok.
+    const topped = [];
+    for (const x of items.filter((i) => i.pallet_id)) topped.push(await h.topUpPallet(db, run, x.pallet_id, x.count, user));
+    const fresh = items.filter((i) => !i.pallet_id);
+    const created = fresh.length ? await h.createPallets(db, run, fresh.map((x) => ({ template: x.template, count: x.count, note: '' })), null, user) : [];
+    const rows = [...topped, ...created];
+    if (!rows.length) bad('Nincs mit rögzíteni');
     // A mára tervezett kiforgatás feladat magától pipálódik (a minta szerint, ha meg van adva).
     const today = localDate(new Date());
     const { results: dTasks } = await db.prepare(`SELECT * FROM tasks WHERE day = ? AND kind = 'kiforgatas' AND status IN ('terv','folyamatban','reszben') ORDER BY sort, id`).bind(today).all();
     const upd = [];
     for (const t of dTasks) {
-      const n = rows.filter((x) => !t.template || x.template === t.template).reduce((a, x) => a + x.panel_count, 0);
+      const n = rows.filter((x) => !t.template || x.template === t.template).reduce((a, x) => a + (x.topped ?? x.panel_count), 0);
       if (!n) continue;
       const done = (t.done_qty || 0) + n;
       upd.push(db.prepare(`UPDATE tasks SET done_qty = ?, status = ?, ended_at = ? WHERE id = ?`)
@@ -189,7 +200,7 @@ export async function routeNow(request, env, url, user, p, m, h) {
       if ((await h.getMeta(db, 'box_control'))?.run_id === run.id) await h.stopBox(db, user.email, true);
       closed = true;
     }
-    return json({ pallets: rows, closed });
+    return json({ pallets: rows, topped: topped.length, created: created.length, closed });
   }
 
   return null;

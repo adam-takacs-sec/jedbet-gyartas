@@ -243,7 +243,7 @@ async function routeApi(request, env, url, user) {
   const napRes = await routeNap(request, env, url, user, p, m);
   if (napRes) return napRes;
   if (p.startsWith('/api/now')) {
-    const nowRes = await routeNow(request, env, url, user, p, m, { runStatusMany, startBox, stopBox, boxState, createPallets, getMeta });
+    const nowRes = await routeNow(request, env, url, user, p, m, { runStatusMany, startBox, stopBox, boxState, createPallets, topUpPallet, getMeta });
     if (nowRes) return nowRes;
   }
 
@@ -588,7 +588,8 @@ async function routeApi(request, env, url, user) {
   }
   if (p === '/api/curing' && m === 'GET') {
     const { results } = await db.prepare(
-      `SELECT r.*, (SELECT SUM(done_qty) FROM tasks WHERE run_id = r.id AND kind = 'ontes') AS poured_count
+      `SELECT r.*, (SELECT SUM(done_qty) FROM tasks WHERE run_id = r.id AND kind = 'ontes') AS poured_count,
+         (SELECT COALESCE(SUM(count),0) FROM pallet_parts WHERE run_id = r.id) AS demolded_count
        FROM curing_runs r ORDER BY (r.ended_at IS NULL) DESC, r.id DESC LIMIT 30`).all();
     return json(await runStatusMany(db, results, false));
   }
@@ -781,6 +782,22 @@ async function jobSummary(db, jobId) {
   return { stages: details, summary, install: { total_m, done_m: details.reduce((a, x) => a + x.done_m, 0), auto_m: prog.done_m, hours: labor.hours, cost: labor.cost, work_days: labor.days, days } };
 }
 
+// Meglévő (nem teli) raklap kiegészítése egy kötésből. A raklap sorszáma marad, a darabszám nő.
+async function topUpPallet(db, run, palletId, count, user) {
+  const n = num(count, 'darabszám', { min: 1, max: 200 });
+  if (!Number.isInteger(n)) bad('A darabszám egész szám legyen');
+  const pl = await db.prepare('SELECT * FROM pallets WHERE id = ?').bind(num(palletId, 'raklap', { min: 1 })).first();
+  if (!pl) bad('Nincs ilyen raklap');
+  if (pl.status !== 'Raktáron') bad(`${pl.serial} nem raktáron van, nem egészíthető ki`);
+  const now = new Date().toISOString();
+  const note = `${pl.note ? pl.note + ' · ' : ''}+${n} db ${localDate(new Date()).slice(5).replace('-', '.')}.`;
+  const [row] = await db.batch([
+    db.prepare('UPDATE pallets SET panel_count = panel_count + ?, note = ? WHERE id = ? RETURNING *').bind(n, note.slice(0, 500), pl.id),
+    db.prepare('INSERT INTO pallet_parts (pallet_id, run_id, count, demolded_at, created_by) VALUES (?,?,?,?,?)').bind(pl.id, run.id, n, now, user.email),
+  ]);
+  return { ...row.results[0], topped: n };
+}
+
 // Raklapok rögzítése egy kötésből (egy vagy több egyszerre). A kiforgatáskori érettségről
 // pillanatképet teszünk el, hogy a raklap adata később se változzon.
 async function createPallets(db, run, items, demoldedAt, user) {
@@ -819,6 +836,8 @@ async function createPallets(db, run, items, demoldedAt, user) {
       }
     }
     if (!row) throw new HttpError(409, 'Nem sikerült sorszámot adni, próbáld újra');
+    await db.prepare('INSERT INTO pallet_parts (pallet_id, run_id, count, demolded_at, created_by) VALUES (?,?,?,?,?)')
+      .bind(row.id, run.id, it.count, demolded.toISOString(), user.email).run();
     out.push({ ...row, label });
   }
   return out;

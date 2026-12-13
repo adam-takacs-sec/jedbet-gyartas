@@ -262,45 +262,27 @@
 
     <!-- MUNKÁK -->
     <section id="tab-munkak" class="tab" hidden>
-      <div class="plan-bar">
-        <div class="seg" role="group" aria-label="Szűrés">
-          <button type="button" data-job-filter="Aktív">Aktív</button>
-          <button type="button" data-job-filter="Befejezett">Befejezett</button>
-          <button type="button" data-job-filter="">Mind</button>
+      <div id="jobs-view">
+        <div class="plan-bar">
+          <div class="seg" role="group" aria-label="Szűrés">
+            <button type="button" data-filter-alt="aktiv">Nyitott</button>
+            <button type="button" data-filter-alt="lezart">Lezárt</button>
+          </div>
+          <span class="spacer"></span>
+          <button class="btn primary" type="button" id="job-new">+ Új munka</button>
         </div>
-        <span class="spacer"></span>
-        <button class="btn primary" type="button" id="job-new">+ Új projekt</button>
+        <div class="pipeline" id="job-pipeline"></div>
+        <div class="jtotals small" id="job-totals"></div>
+        <div class="card"><div id="jobs" class="jlist"></div></div>
       </div>
-      <div id="jobs" class="job-grid"></div>
-
-      <div id="job-detail" hidden>
-        <div class="card">
-          <div class="card-head">
-            <div><h2 id="jd-name"></h2><p class="muted small" id="jd-meta"></p></div>
-            <button class="btn sm" id="jd-status" type="button"></button>
-          </div>
-          <div id="jd-tiles" class="hero-stats"></div>
-          <div class="progress" id="jd-progress"></div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h2>Kerítés</h2><div class="row-btns wrap" id="plot-tools"></div></div>
-          <div class="plot-view" id="plot-view"></div>
-          <p class="muted small" id="plot-hint"></p>
-          <div class="card-head stage-list-head"><h3>Szakaszok</h3><button class="btn primary sm" type="button" id="stage-new">+ Szakasz</button></div>
-          <div id="stage-list"></div>
-        </div>
-
-
+      <div id="job-view" hidden>
+        <div class="card" id="job-head"></div>
+        <div class="card" id="job-sections"></div>
         <div class="grid2">
-          <div class="card">
-            <h2>Anyagigény és raktár</h2>
-            <div class="table-wrap"><table id="jd-summary"><thead><tr><th>Tétel</th><th class="num">Kell</th><th class="num">Raktáron</th><th class="num">Hiányzik</th></tr></thead><tbody></tbody></table></div>
-            <p class="muted small">2 m = 1 oszlopköz = 4 panel. Szakaszonként 2 végoszlop, közte középoszlopok.</p>
-          </div>
-          <div class="card">
-            <h2>Munka a projekten</h2>
-            <div id="jd-install"></div>
+          <div class="card" id="job-money"></div>
+          <div>
+            <div class="card" id="job-material"></div>
+            <div class="card" id="job-install"></div>
           </div>
         </div>
       </div>
@@ -308,33 +290,21 @@
 
     <dialog id="job-dialog" class="dialog narrow" aria-labelledby="job-dialog-title">
       <form id="job-form">
-        <div class="card-head"><h2 id="job-dialog-title">Új projekt</h2><button class="btn sm" type="button" data-close-dialog>Mégse</button></div>
+        <div class="card-head"><h2 id="job-dialog-title">Új munka</h2><button class="btn sm" type="button" data-close-dialog>Mégse</button></div>
         <div class="form2">
-          <label class="full">Projekt neve<input name="name" required maxlength="120" placeholder="pl. Bana, Kossuth u. 12"></label>
-          <label>Megrendelő<input name="client_name" maxlength="120"></label>
+          <label class="full">Ügyfél neve<input name="name" required maxlength="120" placeholder="pl. Kovács Péter"></label>
           <label>Telefon<input name="phone" type="tel" maxlength="40"></label>
-          <label>Helyszín<input name="location" maxlength="200"></label>
-          <label>Határidő<input name="deadline" type="date"></label>
+          <label>Település / cím<input name="location" maxlength="200" placeholder="pl. Bana, Kossuth u. 12"></label>
+          <label>Becsült hossz (m)<input name="est_length_m" type="number" inputmode="decimal" min="0" step="0.5"></label>
+          <label>Honnan jött<select name="source"></select></label>
+          <label class="full" data-for="referrer" hidden>Ajánló neve<input name="referrer" maxlength="120"></label>
+          <label class="full">Megjegyzés<input name="note" maxlength="1000"></label>
         </div>
-        <button class="btn primary big" type="submit">Létrehozás</button>
+        <p class="small" id="job-preview"></p>
+        <button class="btn primary big" type="submit">Felvétel</button>
       </form>
     </dialog>
-
-    <dialog id="stage-dialog" class="dialog narrow" aria-labelledby="stage-dialog-title">
-      <form id="stage-form">
-        <div class="card-head"><h2 id="stage-dialog-title">Új szakasz</h2><button class="btn sm" type="button" data-close-dialog>Mégse</button></div>
-        <div class="form2">
-          <label class="full">Szakasz neve<input name="stage_name" required maxlength="120" placeholder="pl. Utcafront"></label>
-          <label>Oldal<select name="side" id="stage-side"></select></label>
-          <label>Hossz (m)<input name="length_m" type="number" inputmode="decimal" step="any" min="0.5" required></label>
-          <label data-for="from"><span class="lbl">Kezdés a saroktól (m)</span><input name="from_m" type="number" inputmode="decimal" step="any" min="0" value="0"></label>
-          <label>Minta<select name="template" id="stage-template"></select></label>
-          <label class="full">Megjegyzés<input name="note" maxlength="500"></label>
-        </div>
-        <div id="stage-preview" class="stage-preview"></div>
-        <button class="btn primary big" type="submit">Hozzáadás</button>
-      </form>
-    </dialog>
+    <dialog id="job-edit-dialog" class="dialog narrow"><form></form></dialog>
 
     <!-- MUNKÁSOK -->
     <section id="tab-munkasok" class="tab" hidden>

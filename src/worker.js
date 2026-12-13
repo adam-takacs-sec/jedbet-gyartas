@@ -2,6 +2,7 @@ import { computeMaturity, hoursToTarget, maturityInit, maturityAdd, maturityResu
 import { TEMPLATES, PANEL_TEMPLATES, TZ, HttpError, bad, notFound, json, body, num, str, localDate, localDateTime, localToIso } from './util.js';
 import { routeNap, HOURS_SQL, ensureBoxFree } from './napi.js';
 import { routeNow } from './now.js';
+import { routeJobs } from './jobs.js';
 import { BOX_DEFAULTS, cleanSettings, decide, phaseAt, PHASE_NAMES, coolStartMs } from './box.js';
 import { livePage } from './live.js';
 
@@ -242,6 +243,10 @@ async function routeApi(request, env, url, user) {
   if (p === '/api/me' && m === 'GET') return json(user);
   const napRes = await routeNap(request, env, url, user, p, m);
   if (napRes) return napRes;
+  if (p.startsWith('/api/jobs') || p.startsWith('/api/job-payments')) {
+    const jobsRes = await routeJobs(request, env, url, user, p, m);
+    if (jobsRes) return jobsRes;
+  }
   if (p.startsWith('/api/now')) {
     const nowRes = await routeNow(request, env, url, user, p, m, { runStatusMany, startBox, stopBox, boxState, createPallets, topUpPallet, getMeta, defaultDemoldAt });
     if (nowRes) return nowRes;
@@ -413,87 +418,7 @@ async function routeApi(request, env, url, user) {
     return json({ ok: true });
   }
 
-  // --- Munkák ---
-  if (p === '/api/jobs' && m === 'GET') {
-    const [{ results }, { results: stages }, { results: sums }] = await db.batch([
-      db.prepare(`SELECT j.*, (SELECT COALESCE(SUM(length_m),0) FROM job_stages WHERE job_id = j.id) AS total_m
-       FROM jobs j ORDER BY (j.status = 'Aktív') DESC, j.id DESC`),
-      db.prepare('SELECT id, job_id, stage_name, length_m, template, turn, side, from_m, done_manual, heading, anchor_id, anchor_end, done_map FROM job_stages ORDER BY id'),
-      db.prepare(`${DONE_SQL} GROUP BY job_id, stage_id`),
-    ]);
-    return json(results.map((j) => {
-      const st = allocateDone(stages.filter((x) => x.job_id === j.id), sums.filter((x) => x.job_id === j.id));
-      return { ...j, plot: parsePlot(j.plot), stages: st, done_m: st.reduce((a, x) => a + x.done_m, 0) };
-    }));
-  }
-  if (p === '/api/jobs' && m === 'POST') {
-    const b = await body(request);
-    const row = await db.prepare(
-      `INSERT INTO jobs (name, client_name, phone, location, deadline) VALUES (?,?,?,?,?) RETURNING id`)
-      .bind(str(b.name, 'projekt neve', { required: true, max: 120 }), str(b.client_name, 'megrendelő', { max: 120 }),
-        str(b.phone, 'telefon', { max: 40 }), str(b.location, 'helyszín', { max: 200 }),
-        str(b.deadline, 'határidő', { max: 20 })).first();
-    return json({ job_id: row.id });
-  }
-  if ((r = p.match(/^\/api\/jobs\/(\d+)$/)) && m === 'PATCH') {
-    const b = await body(request);
-    const cur = await db.prepare('SELECT * FROM jobs WHERE id = ?').bind(+r[1]).first();
-    if (!cur) notFound();
-    const status = b.status === undefined ? cur.status : str(b.status, 'státusz', { required: true });
-    if (!['Aktív', 'Befejezett'].includes(status)) bad('Ismeretlen státusz');
-    const f = (k, name, max) => (b[k] === undefined ? cur[k] : str(b[k], name, { max, required: k === 'name' }));
-    const plot = b.plot === undefined ? cur.plot : b.plot === null ? null : JSON.stringify(validPlot(b.plot));
-    await db.prepare('UPDATE jobs SET status = ?, name = ?, client_name = ?, phone = ?, location = ?, deadline = ?, plot = ? WHERE id = ?')
-      .bind(status, f('name', 'projekt neve', 120), f('client_name', 'megrendelő', 120), f('phone', 'telefon', 40),
-        f('location', 'helyszín', 200), f('deadline', 'határidő', 20), plot, cur.id).run();
-    return json({ ok: true });
-  }
-  if ((r = p.match(/^\/api\/jobs\/(\d+)\/stages$/)) && m === 'POST') {
-    const b = await body(request);
-    const v = stageFields(b, {});
-    const row = await db.prepare(`INSERT INTO job_stages (job_id, stage_name, length_m, template, note, turn, side, from_m, heading, anchor_id, anchor_end)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id`).bind(+r[1], v.stage_name, v.length_m, v.template, v.note, v.turn, v.side, v.from_m,
-      v.heading, v.anchor_id, v.anchor_end).first();
-    return json({ ok: true, stage_id: row.id });
-  }
-  // Részleges módosítás: csak a megadott mezők változnak (pl. csak a kézi „idáig kész”).
-  if ((r = p.match(/^\/api\/stages\/(\d+)$/)) && m === 'PATCH') {
-    const b = await body(request);
-    const cur = await db.prepare('SELECT * FROM job_stages WHERE id = ?').bind(+r[1]).first();
-    if (!cur) notFound();
-    const v = stageFields(b, cur);
-    if (b.done_map !== undefined) {
-      if (b.done_map === null) v.done_map = null;
-      else {
-        const n = spansOf(v.length_m);
-        if (typeof b.done_map !== 'string' || !new RegExp(`^[01]{${n + 1}}\\|[01]{${n}}$`).test(b.done_map)) bad('Hibás jelölés');
-        v.done_map = b.done_map;
-      }
-    } else v.done_map = cur.done_map && cur.length_m === v.length_m ? cur.done_map : null; // hosszváltozásnál a jelölés elévül
-    if (b.done_manual !== undefined) {
-      v.done_manual = b.done_manual === null || b.done_manual === '' ? null : num(b.done_manual, 'kész hossz', { min: 0, max: 5000 });
-      if (v.done_manual !== null) v.done_manual = Math.min(v.done_manual, v.length_m);
-    } else v.done_manual = cur.done_manual;
-    if (v.anchor_id === cur.id) v.anchor_id = null;
-    if (b.done_manual !== undefined && b.done_map === undefined) v.done_map = null; // kézi hossz vagy napi lap: a jelölés törlődik
-    await db.prepare(`UPDATE job_stages SET stage_name = ?, length_m = ?, template = ?, note = ?, turn = ?, side = ?, from_m = ?, done_manual = ?,
-      heading = ?, anchor_id = ?, anchor_end = ?, done_map = ? WHERE id = ?`).bind(v.stage_name, v.length_m, v.template, v.note, v.turn, v.side, v.from_m,
-      v.done_manual, v.heading, v.anchor_id, v.anchor_end, v.done_map, cur.id).run();
-    return json({ ok: true });
-  }
-  if ((r = p.match(/^\/api\/stages\/(\d+)$/)) && m === 'DELETE') {
-    const del = await db.prepare('SELECT * FROM job_stages WHERE id = ?').bind(+r[1]).first();
-    if (del) await db.prepare('UPDATE job_stages SET anchor_id = ?, anchor_end = ? WHERE anchor_id = ?')
-      .bind(del.anchor_id, del.anchor_end, del.id).run();
-    await db.batch([
-      db.prepare('UPDATE tasks SET stage_id = NULL WHERE stage_id = ?').bind(+r[1]),
-      db.prepare('DELETE FROM job_stages WHERE id = ?').bind(+r[1]),
-    ]);
-    return json({ ok: true });
-  }
-  if ((r = p.match(/^\/api\/jobs\/(\d+)\/summary$/)) && m === 'GET') {
-    return json(await jobSummary(db, +r[1]));
-  }
+  // --- Munkák: src/jobs.js ---
 
   // --- Okos dugaljak (Shelly a Pi-n keresztül): fűtő, ventilátor ---
   if (p === '/api/plugs' && m === 'GET') return json(await plugsState(db));

@@ -547,7 +547,7 @@ async function loadWeather() {
 (async function init() {
   state.config = await api('/api/config');
   $('#pour-template').innerHTML = state.config.templates.map((t) => `<option>${esc(t)}</option>`).join('');
-  initJobs(state.config);
+  await initJobs();
   $('#pallet-filter').innerHTML = '<option value="">Minden státusz</option>' + state.config.palletStatuses.map((s) => `<option>${esc(s)}</option>`).join('');
   await initNap(state.config);
   initMost({ printPalletLabels, showTab, openTaskForm });

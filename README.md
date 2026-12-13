@@ -67,6 +67,13 @@ Pi (jedbet_agent.py) ── HTTPS ───────┘  /device/readings, /d
 - Doboz rajza: `meta.sensor_layout` (x bal→jobb, y elöl→hátul, z padló→plafon, 0–1), a Beállításokban állítható.
 - Fűtő: minimális be/ki idő (`min_cycle_min`, alapból 4 perc); a maximum miatti szünet után 2 °C-kal alatta indul újra. Biztonsági leállás ezt felülírja. (A Pi helyi tartalék-vezérlése még a régi logikát használja.)
 
+## Munkák (src/jobs.js, public/munkak.js)
+
+- Állapotok: Érdeklődő → Felmérés → Ajánlat kiment → Megrendelve → Telepítés → Kész (+ Elveszett). Lezárt = elveszett, vagy kész és kifizetve.
+- Felmérés = szakaszlista (`job_sections`): kerítés vagy kapu (kimarad). Kerítésszakaszonként 2 m-es mezők, mezőnként 4 panel, 2 végoszlop (sarokkal csatlakozva közös oszlop), rövid utolsó mezőnél vágott panel.
+- Pénz: ár/m (alap 30 000), kedvezmény, ajánlói jutalék/m (alap 1 000), befizetések (`job_payments`); „marad a munkán” = ár − anyag (3 000 Ft/m becslés) − munkabér − jutalék.
+- Anyag: igény vs. lefoglalt (`pallets.job_id`, állapot Lefoglalt) vs. szabad raktár; hiány → öntési napok (25 elem/nap).
+
 ## Élő nézet (családnak)
 
 - `https://doboz.jedbet.xyz/<kulcs>` (régi forma: `jedbet.xyz/device/elo?k=<kulcs>`): egyszerű, mobilra szabott, csak olvasható oldal (hőmérséklet, fűtés, kötés %, 6 órás grafikon), 30 mp-enként frissül.

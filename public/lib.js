@@ -17,8 +17,11 @@ export const ago = (iso) => {
 };
 export const formData = (form) => Object.fromEntries(new FormData(form).entries());
 
+// Teszt módban (jedbet.xyz/teszt) minden API-hívás a /teszt alá megy (teszt adatbázis).
+export const BASE = location.pathname === '/teszt' || location.pathname.startsWith('/teszt/') ? '/teszt' : '';
+
 export async function api(path, opts = {}) {
-  const res = await fetch(path, {
+  const res = await fetch(path.startsWith('/api/') ? BASE + path : path, {
     ...opts,
     headers: { 'content-type': 'application/json', ...(opts.headers || {}) },
     body: opts.body && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body,

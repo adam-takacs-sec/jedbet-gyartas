@@ -15,13 +15,20 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/device/*"]
+    "run_worker_first": ["/api/*", "/device/*", "/teszt", "/teszt/*"]
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "jedbet-gyartas-db",
       "database_id": "bddcfaca-f121-47fe-b483-a1c9bd7789c7",
+      "migrations_dir": "migrations"
+    },
+    // Teszt mód (jedbet.xyz/teszt): külön adatbázis, a Pi nem kapcsolódik hozzá.
+    {
+      "binding": "DB_TEST",
+      "database_name": "jedbet-gyartas-teszt",
+      "database_id": "62ba4fb5-dea4-4c14-9f56-f34e421cfb2c",
       "migrations_dir": "migrations"
     }
   ],

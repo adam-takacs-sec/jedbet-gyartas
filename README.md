@@ -74,6 +74,12 @@ Pi (jedbet_agent.py) ── HTTPS ───────┘  /device/readings, /d
 - Pénz: ár/m (alap 30 000), kedvezmény, ajánlói jutalék/m (alap 1 000), befizetések (`job_payments`); „marad a munkán” = ár − anyag (3 000 Ft/m becslés) − munkabér − jutalék.
 - Anyag: igény vs. lefoglalt (`pallets.job_id`, állapot Lefoglalt) vs. szabad raktár; hiány → öntési napok (25 elem/nap).
 
+## Teszt mód (jedbet.xyz/teszt)
+
+- Ugyanaz a felület a `DB_TEST` (jedbet-gyartas-teszt) adatbázison; sárga sáv jelzi. A Pi-végpontok (/device/*) csak az éles adatbázist használják, így a Pi, a Shelly és a nyomtató sosem kapcsolódik a teszthez.
+- Sáv gombjai: *Éles adatok átmásolása* (mérések nélkül; a nyitott kötésekhez szimulált mérést és fűtésnaplót generál), *⏩ +2 / +8 óra* (a nyitott kötés kezdete korábbra kerül, a mérések újragenerálódnak). `src/sim.js`.
+- Új migrációt a teszt adatbázisra is le kell futtatni.
+
 ## Élő nézet (családnak)
 
 - `https://doboz.jedbet.xyz/<kulcs>` (régi forma: `jedbet.xyz/device/elo?k=<kulcs>`): egyszerű, mobilra szabott, csak olvasható oldal (hőmérséklet, fűtés, kötés %, 6 órás grafikon), 30 mp-enként frissül.

@@ -1,6 +1,6 @@
 // JEDBET gyártási felület
 
-import { $, $$, esc, fmt, fmtTime, ago, api, toast, formData, ft, hhmm } from './lib.js';
+import { $, $$, esc, fmt, fmtTime, ago, api, toast, formData, ft, hhmm, BASE } from './lib.js';
 import { initNap, loadNap, loadWorkers, openTaskForm } from './nap.js';
 import { initJobs, loadJobs } from './munkak.js';
 import { initMost, loadMost } from './most.js';
@@ -544,7 +544,37 @@ async function loadWeather() {
 }
 
 // ===================================================================
+// Teszt mód sávja: jedbet.xyz/teszt
+function testBar() {
+  if (!BASE) return;
+  document.body.classList.add('test-mode');
+  const bar = document.createElement('div');
+  bar.className = 'testbar';
+  bar.innerHTML = `<b>TESZT</b><span>Nem éles adatok. A Pi, a fűtés és a nyomtató nem kapcsolódik ide.</span>
+    <button type="button" data-sim="reset">Éles adatok átmásolása</button>
+    <button type="button" data-sim="2">⏩ +2 óra</button><button type="button" data-sim="8">⏩ +8 óra</button>
+    <a href="/">Vissza az élesre →</a>`;
+  document.body.prepend(bar);
+  bar.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-sim]');
+    if (!b) return;
+    b.disabled = true;
+    try {
+      if (b.dataset.sim === 'reset') {
+        if (!confirm('A teszt adatbázis tartalmát felülírja az éles adatok másolata. Mehet?')) return;
+        const r = await api('/api/sim/reset', { method: 'POST', body: {} });
+        toast(`${r.copied} sor átmásolva`);
+      } else {
+        await api('/api/sim/advance', { method: 'POST', body: { hours: +b.dataset.sim } });
+        toast(`Eltelt ${b.dataset.sim} óra (a nyitott kötésnél)`);
+      }
+      setTimeout(() => location.reload(), 700);
+    } finally { b.disabled = false; }
+  });
+}
+
 (async function init() {
+  testBar();
   state.config = await api('/api/config');
   $('#pour-template').innerHTML = state.config.templates.map((t) => `<option>${esc(t)}</option>`).join('');
   await initJobs();

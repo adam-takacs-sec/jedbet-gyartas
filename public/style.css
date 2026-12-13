@@ -804,3 +804,13 @@ span.tick { cursor: default; opacity: .7; }
 .mtable { table-layout: fixed; margin-bottom: 12px; }
 .mtable th, .mtable td { padding: 8px 4px; }
 .mtable th:first-child, .mtable td:first-child { width: 34%; white-space: normal; }
+
+/* Teszt mód */
+.testbar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 16px; background: #f2c200; color: #111; font-size: .9rem; }
+.testbar b { background: #111; color: #f2c200; padding: 2px 8px; border-radius: 4px; letter-spacing: .1em; }
+.testbar span { flex: 1 1 260px; }
+.testbar button { min-height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid #111; background: rgba(255,255,255,.4); color: #111; font: inherit; font-weight: 700; cursor: pointer; }
+.testbar a { color: #111; font-weight: 700; }
+body.test-mode .top { border-bottom-color: #f2c200; }
+body.test-mode .tabs { top: 48px; }
+@media (max-width: 700px) { body.test-mode .tabs { top: 0; } .testbar { position: static; } }

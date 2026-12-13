@@ -3,6 +3,7 @@ import { TEMPLATES, PANEL_TEMPLATES, TZ, HttpError, bad, notFound, json, body, n
 import { routeNap, HOURS_SQL, ensureBoxFree } from './napi.js';
 import { routeNow } from './now.js';
 import { routeJobs } from './jobs.js';
+import { routeSim } from './sim.js';
 import { BOX_DEFAULTS, cleanSettings, decide, phaseAt, PHASE_NAMES, coolStartMs } from './box.js';
 import { livePage } from './live.js';
 
@@ -44,6 +45,18 @@ export default {
       if (url.pathname.startsWith('/device/')) {
         if (!deviceAuthorized(request, env)) return json({ error: 'unauthorized' }, 401);
         return await routeDevice(request, env, url);
+      }
+      // Teszt mód: jedbet.xyz/teszt/… ugyanaz a felület a teszt adatbázison (DB_TEST). A Pi-végpontok itt nincsenek.
+      if (url.pathname === '/teszt' || url.pathname.startsWith('/teszt/')) {
+        const rest = url.pathname.slice(6) || '/';
+        const u2 = new URL(url); u2.pathname = rest;
+        if (!rest.startsWith('/api/')) return env.ASSETS.fetch(new Request(u2, request));
+        const user = await accessUser(request, env);
+        if (!user) return json({ error: 'unauthorized' }, 401);
+        if (!env.DB_TEST) return json({ error: 'Nincs teszt adatbázis beállítva' }, 500);
+        const tenv = { ...env, DB: env.DB_TEST, DB_PROD: env.DB, TEST: '1' };
+        if (rest.startsWith('/api/sim/')) return await routeSim(request, tenv, u2, user, { getMeta, setMeta, boxTick });
+        return await routeApi(request, tenv, u2, user);
       }
       if (url.pathname.startsWith('/api/')) {
         const user = await accessUser(request, env);

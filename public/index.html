@@ -30,10 +30,6 @@
     <button role="tab" data-tab="munkasok">Munkások</button>
   </nav>
 
-  <form class="search" id="search-form" role="search">
-    <input id="search-input" name="q" placeholder="Raklap sorszáma, pl. JB-261110-01" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Raklap sorszáma">
-    <button class="btn" type="submit">Keresés</button>
-  </form>
 
   <main>
     <!-- GYÁRTÁS -->
@@ -83,7 +79,6 @@
         <div class="card" id="most-box"></div>
         <div class="card" id="most-week"></div>
       </div>
-      <div class="card" id="most-runs"></div>
     </section>
 
     <dialog id="finish-dialog" class="dialog narrow" aria-labelledby="finish-title">
@@ -274,6 +269,10 @@
 
     <!-- RAKTÁR -->
     <section id="tab-raktar" class="tab" hidden>
+      <form class="search" id="search-form" role="search">
+    <input id="search-input" name="q" placeholder="Raklap sorszáma, pl. JB-261110-01" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Raklap sorszáma">
+    <button class="btn" type="submit">Keresés</button>
+  </form>
       <div>
         <!-- Az Alapanyagok kártya egyelőre rejtve; a kódja megvan. Visszakapcsoláshoz: hidden le, és a külső div újra class="grid2". -->
         <div class="card" hidden>

@@ -22,7 +22,6 @@ const breakdown = (o) => {
 export function initMost(hooks) {
   st.hooks = hooks;
   $('#most-next').addEventListener('click', onNextClick);
-  $('#most-runs').addEventListener('click', onNextClick);
   $('#most-box').addEventListener('click', onNextClick);
   initFinish();
   initDemold();
@@ -35,13 +34,12 @@ export async function loadMost() {
   renderNext(d);
   renderBox(d.box);
   renderWeek(d.week);
-  renderRuns(d);
 }
 
 // --- A következő lépés ---
 function renderNext(d) {
   const cards = [];
-  const ready = d.runs.filter((r) => r.ready && (sumObj(r.remaining) > 0 || !r.poured_total));
+  const ready = d.runs.filter((r) => sumObj(r.remaining) > 0 || !r.poured_total); // a dobozban van valami
   if (d.pour) {
     cards.push(`<div class="card step step-run">
       <div class="step-main"><div><div class="step-kicker">Öntés folyik</div>
@@ -50,12 +48,30 @@ function renderNext(d) {
         <button class="btn primary step-btn" data-act="finish" type="button">■ Öntés kész</button></div>
       <button class="btn ghost sm" data-act="pour-cancel" type="button">Mégse, nem öntöttünk</button></div>`);
   }
-  for (const r of ready) {
-    cards.push(`<div class="card step step-ready">
-      <div class="step-main"><div><div class="step-kicker">Kiforgatható</div>
-        <div class="step-title">${r.poured_total ? esc(breakdown(r.remaining)) : `Kötés: ${esc(r.name)}`}</div>
-        <div class="muted small">Öntve ${fmtDay(r.started_at)} · ${Math.round((Date.now() - Date.parse(r.started_at)) / 3600000)} órája · elérte a küszöböt</div></div>
-        <button class="btn success step-btn" data-act="demold" data-run="${r.id}" type="button">Kiforgatás</button></div></div>`);
+  for (const r of d.runs) {
+    const rem = sumObj(r.remaining);
+    const age = Math.round((Date.now() - Date.parse(r.started_at)) / 3600000);
+    const what = r.poured_total ? esc(breakdown(r.remaining)) : `Kötés: ${esc(r.name)}`;
+    const frost = r.frost ? ` · <span class="neg">${r.frost === 'fagy' ? 'fagyott!' : '5 °C alatt járt'}</span>` : '';
+    if (r.poured_total && !rem) {
+      cards.push(`<div class="card step step-quiet"><div class="step-main"><div><div class="step-kicker">Minden kint</div>
+        <div class="step-title">${esc(r.name)}</div></div>
+        <button class="btn step-btn" data-act="close-run" data-run="${r.id}" type="button">Kötés lezárása</button></div></div>`);
+    } else if (r.ready) {
+      cards.push(`<div class="card step step-ready">
+        <div class="step-main"><div><div class="step-kicker">Kiforgatható</div>
+          <div class="step-title">${what}</div>
+          <div class="muted small">Öntve ${fmtDay(r.started_at)} · ${age} órája · elérte a küszöböt${frost}</div></div>
+          <button class="btn success step-btn" data-act="demold" data-run="${r.id}" type="button">Kiforgatás</button></div></div>`);
+    } else {
+      const pct = Math.round(r.progress * 100);
+      cards.push(`<div class="card step step-run">
+        <div class="step-main"><div class="step-grow"><div class="step-kicker">Kötés alatt · ${pct}%</div>
+          <div class="step-title">${what}</div>
+          <div class="muted small">Öntve ${fmtDay(r.started_at)} · ${age} órája${r.hours_left !== null ? ` · kb. <b>${fmt(r.hours_left, 0)} óra</b> múlva forgatható ki` : ''}${frost}</div>
+          <div class="bar"><i style="width:${pct}%"></i></div></div>
+          <button class="btn ghost sm" data-act="demold" data-run="${r.id}" type="button">Kiforgatás most</button></div></div>`);
+    }
   }
   if (!d.pour) {
     cards.push(`<div class="card step ${ready.length ? 'step-quiet' : 'step-idle'}">
@@ -126,27 +142,6 @@ function renderWeek(w) {
     <div class="wk">${w.days.map((x) => `<div class="wk-day ${x.day === today ? 'today' : ''} ${x.day > today ? 'future' : ''}">
       <div class="wk-col"><i style="height:${Math.round((x.poured / max) * 100)}%" class="${x.poured >= DAY_GOAL ? 'ok' : ''}"></i><span class="wk-goal" style="bottom:${Math.round((DAY_GOAL / max) * 100)}%"></span></div>
       <b>${x.poured || ''}</b><span>${dayName(x.day)}</span></div>`).join('')}</div>`;
-}
-
-// --- Kötések (ami a sablonban van) ---
-function renderRuns(d) {
-  const list = d.runs;
-  if (!list.length) { $('#most-runs').innerHTML = '<h2>Sablonban</h2><p class="muted">Nincs kötés alatt lévő elem.</p>'; return; }
-  $('#most-runs').innerHTML = `<h2>Sablonban</h2>${list.map((r) => {
-    const rem = sumObj(r.remaining);
-    const pct = Math.round(r.progress * 100);
-    const state = r.ready ? '<span class="badge ready">Kiforgatható</span>'
-      : `<span class="badge wait">${pct}%${r.hours_left !== null ? ` · kb. ${fmt(r.hours_left, 0)} óra` : ''}</span>`;
-    const what = r.poured_total ? `${esc(breakdown(r.remaining))}${r.demolded_total ? ` <span class="muted">(${r.demolded_total} db már kint)</span>` : ''}` : esc(r.name);
-    const btn = rem || !r.poured_total
-      ? `<button class="btn sm ${r.ready ? 'success' : ''}" data-act="demold" data-run="${r.id}" type="button">Kiforgatás${r.ready ? '' : ' most'}</button>`
-      : `<button class="btn sm" data-act="close-run" data-run="${r.id}" type="button">Minden kint · lezárás</button>`;
-    return `<div class="run-row">
-      <div class="run-row-main"><div><b>${what}</b></div>
-        <div class="muted small">öntve ${fmtDay(r.started_at)} · ${Math.round((Date.now() - Date.parse(r.started_at)) / 3600000)} órája${r.frost ? ` · <span class="neg">${r.frost === 'fagy' ? 'fagyott!' : '5 °C alatt járt'}</span>` : ''}</div>
-        <div class="bar sm ${r.ready ? 'done' : ''}"><i style="width:${pct}%"></i></div></div>
-      <div class="run-row-side">${state}${btn}</div></div>`;
-  }).join('')}`;
 }
 
 // --- Öntés kész ---

@@ -628,3 +628,7 @@ label .lbl { display: block; }
   #demold-rows .counter select { grid-column: 1 / -1; }
   #demold-rows .counter-tag { display: none; }
 }
+
+.step-grow { flex: 1 1 320px; min-width: 0; }
+.step-grow .bar { max-width: 520px; }
+#tab-raktar .search { margin: 0 0 16px; padding: 0; max-width: none; }

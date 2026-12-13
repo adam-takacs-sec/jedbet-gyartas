@@ -504,14 +504,15 @@ function periodSummary(days, el) {
   const all = days.flatMap((x) => x.tasks);
   const c = completion(all.filter((t) => t.day <= ns.cfg.today));
   const prod = sum((s) => s.prod_hours), poured = sum((s) => s.poured);
+  const planned = sum((s) => s.poured_planned), inst = sum((s) => s.installed_m);
   $(el).innerHTML = [
-    `<span>Öntve <b>${poured}</b><small> / ${sum((s) => s.poured_planned)} db terv</small></span>`,
-    `<span>Kiforgatva <b>${sum((s) => s.demolded)}</b> db</span>`,
-    `<span>Telepítve <b>${fmt(sum((s) => s.installed_m), 0)}</b> m</span>`,
-    `<span>Terv teljesítése <b>${c === null ? '–' : Math.round(c * 100) + '%'}</b><small> (eddigi napok)</small></span>`,
-    `<span>Munkaóra <b>${fmt(sum((s) => s.hours), 0)}</b></span>`,
-    `<span>Bér <b>${ft(sum((s) => s.cost))}</b></span>`,
-    prod && poured ? `<span>Panel/ember-óra <b>${fmt(poured / prod, 1)}</b></span>` : '',
+    `<span>Öntve<b>${poured}</b><small>${planned ? `terv: ${planned} db` : 'db'}</small></span>`,
+    `<span>Kiforgatva<b>${sum((s) => s.demolded)}</b><small>db</small></span>`,
+    inst ? `<span>Telepítve<b>${fmt(inst, 0)}</b><small>m</small></span>` : '',
+    c !== null ? `<span>Terv teljesítése<b>${Math.round(c * 100)}%</b><small>eddigi napok</small></span>` : '',
+    `<span>Munkaóra<b>${fmt(sum((s) => s.hours), 0)}</b><small>óra</small></span>`,
+    `<span>Bér<b>${Math.round(sum((s) => s.cost) / 1000)}</b><small>e Ft</small></span>`,
+    prod && poured ? `<span>Panel / ember-óra<b>${fmt(poured / prod, 1)}</b><small>db</small></span>` : '',
   ].join('');
 }
 
@@ -532,7 +533,7 @@ async function loadWeek() {
       <div class="wtasks">${x.tasks.map((t) => {
         const q = t.unplanned ? (t.done_qty ?? '') : t.done_qty !== null ? `${fmt(t.done_qty, 0)}/${fmt(t.planned_qty, 0)}` : t.planned_qty !== null ? fmt(t.planned_qty, 0) : '';
         return `<div class="tchip st-${t.status} ${t.unplanned ? 'extra' : ''}" draggable="true" data-chip="${t.id}" title="${esc(STATUS[t.status][0])}">
-          <span>${t.unplanned ? '+ ' : ''}${esc(taskName(t))}</span>${q !== '' ? `<b>${q}${t.unit ? ' ' + t.unit : ''}</b>` : ''}</div>`;
+          <span>${esc(taskName(t))}</span>${q !== '' ? `<b>${q}${t.unit ? ' ' + t.unit : ''}</b>` : ''}</div>`;
       }).join('')}</div>
       ${s.poured || s.hours ? `<div class="wfoot small muted">${s.poured ? `${s.poured} db öntve` : ''}${s.poured && s.hours ? ' · ' : ''}${s.hours ? `${fmt(s.hours, 0)} ó` : ''}</div>` : ''}
       <button class="btn sm ghost wadd" data-add-day="${x.day}" type="button">+ feladat</button>

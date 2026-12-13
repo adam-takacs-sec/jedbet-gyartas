@@ -800,3 +800,7 @@ span.tick { cursor: default; opacity: .7; }
 }
 @media (max-width: 600px) { .pipeline { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; } .pipe { flex: 0 0 132px; scroll-snap-align: start; } }
 @media (max-width: 520px) { .jmoney b { font-size: 1.15rem; white-space: nowrap; } .jtitle { font-size: 1.3rem; } }
+
+.mtable { table-layout: fixed; margin-bottom: 12px; }
+.mtable th, .mtable td { padding: 8px 4px; }
+.mtable th:first-child, .mtable td:first-child { width: 34%; white-space: normal; }

@@ -8,12 +8,10 @@ const COPY = ['workers', 'jobs', 'job_sections', 'job_payments', 'sensors', 'mix
 const SKIP_META = new Set(['live_key', 'nubila_token']);
 const shiftIso = (iso, h) => (iso ? new Date(Date.parse(iso) - h * 3600000).toISOString() : iso);
 
+// A D1 nem engedi a pragma_table_info() függvényt, a PRAGMA table_info utasítást igen (egy csomagban).
 async function columns(db) {
-  const { results } = await db.prepare(
-    `SELECT m.name AS t, p.name AS c FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.type = 'table'`).all();
-  const out = {};
-  for (const r of results) (out[r.t] ||= []).push(r.c);
-  return out;
+  const res = await db.batch(COPY.map((t) => db.prepare(`PRAGMA table_info(${t})`)));
+  return Object.fromEntries(COPY.map((t, i) => [t, res[i].results.map((r) => r.name)]));
 }
 
 // Szimulált mérések a nyitott kötésekhez: 1 óra várakozás ~15 °C, felfűtés 15 °C/óra, tartás ~36 °C.

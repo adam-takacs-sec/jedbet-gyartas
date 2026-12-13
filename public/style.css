@@ -300,7 +300,7 @@ label > select:disabled { opacity: .6; }
 .tchip { display: flex; justify-content: space-between; gap: 6px; padding: 6px 8px; font-size: .8rem; border-radius: 6px; background: var(--input); border-left: 3px solid var(--line); cursor: grab; }
 .tchip span { overflow: hidden; text-overflow: ellipsis; }
 .tchip b { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.tchip.extra { border-left-style: dashed; }
+.tchip.extra { background: color-mix(in srgb, var(--input) 70%, transparent); }
 .tchip.dragging { opacity: .4; }
 .wfoot { margin-top: auto; padding-top: 4px; }
 .wadd { align-self: flex-start; margin-top: 4px; }
@@ -657,7 +657,7 @@ span.tick { cursor: default; opacity: .7; }
 .period-stats { margin: 0; }
 .period-stats span { min-width: 104px; }
 @media (max-width: 1199px) {
-  .wday { display: grid; grid-template-columns: 112px minmax(0, 1fr); grid-template-rows: auto auto auto; column-gap: 12px; min-height: 0; border-top-width: 1px; border-left: 4px solid var(--line); }
+  .wday, .wday[class*='st-'] { display: grid; grid-template-columns: 112px minmax(0, 1fr); grid-template-rows: auto auto auto; column-gap: 12px; min-height: 0; border-top: 1px solid var(--line); border-left: 4px solid var(--line); }
   .wday.st-done { border-left-color: var(--ok); } .wday.st-part { border-left-color: var(--warn); } .wday.st-miss { border-left-color: var(--danger); }
   .wday.st-running { border-left-color: var(--info); } .wday.st-plan { border-left-color: var(--muted); }
   .wday-head { grid-column: 1; grid-row: 1 / span 3; flex-direction: column; align-items: flex-start; }

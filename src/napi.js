@@ -93,6 +93,8 @@ async function demoldedByDay(db, fromDay, toDay) {
   return out;
 }
 
+// A napon belül a munka sorrendjében: kiforgatás → mosás → öntés → telepítés → egyéb.
+export const TASK_ORDER = `CASE t.kind WHEN 'kiforgatas' THEN 0 WHEN 'mosas' THEN 1 WHEN 'ontes' THEN 2 WHEN 'telepites' THEN 3 ELSE 4 END, t.unplanned, t.sort, t.id`;
 const TASK_SELECT = `SELECT t.*, j.name AS job_name, r.name AS run_name, st.stage_name
   FROM tasks t LEFT JOIN jobs j ON j.id = t.job_id LEFT JOIN curing_runs r ON r.id = t.run_id LEFT JOIN job_stages st ON st.id = t.stage_id`;
 const LOG_SELECT = `SELECT l.*, w.name AS worker_name, j.name AS job_name
@@ -200,7 +202,7 @@ export async function routeNap(request, env, url, user, p, m) {
   if (p === '/api/day' && m === 'GET') {
     const day = url.searchParams.get('date') ? dateArg(url.searchParams.get('date')) : localDate(new Date());
     const [{ results: tasks }, { results: logs }, dayRow, { results: workers }, { results: jobs }, { results: openRuns }] = await db.batch([
-      db.prepare(`${TASK_SELECT} WHERE t.day = ? ORDER BY t.unplanned, t.sort, t.id`).bind(day),
+      db.prepare(`${TASK_SELECT} WHERE t.day = ? ORDER BY ${TASK_ORDER}`).bind(day),
       db.prepare(`${LOG_SELECT} WHERE l.day = ? ORDER BY l.start_time, l.id`).bind(day),
       db.prepare('SELECT * FROM days WHERE day = ?').bind(day),
       db.prepare('SELECT id, name, pay_type, rate FROM workers WHERE active = 1 ORDER BY name COLLATE NOCASE'),
@@ -241,7 +243,7 @@ export async function routeNap(request, env, url, user, p, m) {
     const to = dateArg(url.searchParams.get('to'), 'záró dátum');
     if (to < from || (Date.parse(to) - Date.parse(from)) / 86400000 > 62) bad('Túl hosszú időszak');
     const [{ results: tasks }, { results: logs }, { results: dayRows }] = await db.batch([
-      db.prepare(`${TASK_SELECT} WHERE t.day >= ? AND t.day <= ? ORDER BY t.day, t.unplanned, t.sort, t.id`).bind(from, to),
+      db.prepare(`${TASK_SELECT} WHERE t.day >= ? AND t.day <= ? ORDER BY t.day, ${TASK_ORDER}`).bind(from, to),
       db.prepare('SELECT * FROM work_logs WHERE day >= ? AND day <= ?').bind(from, to),
       db.prepare('SELECT * FROM days WHERE day >= ? AND day <= ?').bind(from, to),
     ]);

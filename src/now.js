@@ -2,7 +2,7 @@
 //   reggel: kiforgatás (a kötésből javasolt raklapokkal) → öntés indítása → öntés kész (darab mintánként)
 //   → ebből magától indul a kötés és a doboz automatikája.
 import { TEMPLATES, PANEL_TEMPLATES, bad, json, body, num, localDate, localDateTime } from './util.js';
-import { createRun, ensureBoxFree } from './napi.js';
+import { createRun, ensureBoxFree, TASK_ORDER } from './napi.js';
 
 export const ELEMENT_VALUE_FT = 6000;      // egy öntött elem értéke
 export const WEEK_GOAL_FT = 750000;        // heti cél
@@ -39,7 +39,7 @@ export async function routeNow(request, env, url, user, p, m, h) {
       db.prepare(`SELECT t.*, j.name AS job_name, st.stage_name FROM tasks t LEFT JOIN jobs j ON j.id = t.job_id
         LEFT JOIN job_stages st ON st.id = t.stage_id
         WHERE t.day = ? OR (t.day < ? AND t.day >= ? AND t.status = 'terv' AND t.unplanned = 0)
-        ORDER BY t.day, t.unplanned, t.sort, t.id`).bind(today, today, addDays(today, -14)),
+        ORDER BY t.day, ${TASK_ORDER}`).bind(today, today, addDays(today, -14)),
     ]).then((res) => [res[0], res[1], res[2].results[0] || null, res[3], res[4].results]);
 
     let runList = [];

@@ -170,13 +170,13 @@ function renderMaterial() {
   const el = $('#job-material');
   if (!d.material) { el.innerHTML = '<h2>Anyag</h2><p class="muted small">A felmérés után számolja ki, mennyi panel és oszlop kell, és mennyi van a raktárban.</p>'; return; }
   el.innerHTML = `<div class="card-head"><h2>Anyag</h2>${d.pour_days ? `<span class="badge hideg">kb. ${d.pour_days} öntési nap kell</span>` : '<span class="badge ready">raktárból megvan</span>'}</div>
-    <table class="mtable"><thead><tr><th>Tétel</th><th class="num">Kell</th><th class="num">Foglalt</th><th class="num">Raktáron</th><th class="num">Hiány</th></tr></thead><tbody>
+    <table class="mtable"><thead><tr><th>Tétel</th><th class="num">Kell</th><th class="num">Lefoglalt</th><th class="num">Raktáron</th><th class="num">Hiány</th></tr></thead><tbody>
       ${d.material.map((x) => `<tr><td>${esc(x.item)}</td><td class="num"><b>${x.need}</b></td><td class="num">${x.reserved}</td><td class="num">${x.free}</td><td class="num ${x.missing ? 'neg' : ''}"><b>${x.missing}</b></td></tr>`).join('')}
     </tbody></table>
     ${d.reserved.length ? `<p class="small">Lefoglalt raklapok: ${d.reserved.map((p) => `<b>${esc(p.serial)}</b> (${p.panel_count} db ${esc(p.template.toLowerCase())})`).join(', ')}</p>` : ''}
     <div class="row-btns wrap">${d.material.some((x) => x.free && x.reserved < x.need) ? '<button class="btn sm primary" type="button" data-act="reserve">Szabad raklapok lefoglalása</button>' : ''}
       ${d.reserved.length ? '<button class="btn sm" type="button" data-act="unreserve">Foglalás feloldása</button>' : ''}</div>
-    <p class="muted small">Foglalt: ehhez a munkához lefoglalt raklapokon. Raktáron: szabad, még senkinek nem foglalt. Egy öntési nap 25 elem (20 panel + 5 oszlop).</p>`;
+`;
 }
 
 // --- Telepítés

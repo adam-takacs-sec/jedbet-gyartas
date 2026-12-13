@@ -865,7 +865,7 @@ async function loadWeather() {
     const frost = w.min_next_72h !== null && w.min_next_72h < 0;
     fc.textContent = frost
       ? `❄ Fagy: ${when(w.min_at)}, ${fmt(w.min_next_72h, 0)} °C`
-      : `Fagymentes 3 napig · min. ${fmt(w.min_next_72h, 0)} °C`;
+      : `Fagymentes 3 napig · leghidegebb ${fmt(w.min_next_72h, 0)} °C, ${when(w.min_at)}`;
     fc.title = `Előrejelzés (Bana, 3 nap): a leghidegebb ${fmt(w.min_next_72h, 1)} °C, ${when(w.min_at)} (${(w.min_at || '').replace('T', ' ')})`;
     fc.className = 'pill' + (frost ? ' warn' : '');
   } catch {}

@@ -15,23 +15,20 @@ const PANELS_PER_BAY = 4;   // 2 m magas kerítés = 4 panel egymás fölött
 const MATERIAL_PER_M = 3000; // anyagköltség becslés folyóméterenként
 const DAY_ELEMENTS = 25;     // egy öntési nap: 20 panel + 5 oszlop
 
-// Anyagigény a szakaszokból. Minden kerítésszakasz két végoszloppal zár; ha „sarokkal csatlakozik”
-// az előző kerítésszakaszhoz, a közös sarkon egy oszlop van (végoszlopnak számoljuk).
+// Anyagigény a szakaszokból. Minden kerítésszakasz két végoszloppal zár, sarokban is
+// (a közös sarkon 2 végoszlop áll).
 export function calcSections(sections) {
-  const out = []; let prevFence = false;
-  const tot = { fm: 0, bays: 0, panels: 0, kozep: 0, veg: 0, corners: 0, cut: [] };
+  const out = [];
+  const tot = { fm: 0, bays: 0, panels: 0, kozep: 0, veg: 0, cut: [] };
   for (const s of sections) {
-    if (s.kind !== 'kerites') { out.push({ ...s }); prevFence = false; continue; }
+    if (s.kind !== 'kerites') { out.push({ ...s }); continue; }
     const L = s.length_m;
     const bays = Math.max(1, Math.ceil(L / BAY_M - 1e-9));
     const last = Math.round((L - BAY_M * (bays - 1)) * 100) / 100;   // az utolsó mező szélessége
-    const corner = !!s.corner && prevFence;
-    const veg = corner ? 1 : 2;
-    const row = { ...s, bays, panels: bays * PANELS_PER_BAY, kozep: bays - 1, veg, corner, last_bay_m: last, cut: last < BAY_M - 0.005 };
-    tot.fm += L; tot.bays += bays; tot.panels += row.panels; tot.kozep += row.kozep; tot.veg += veg;
-    if (corner) tot.corners += 1;
+    const row = { ...s, bays, panels: bays * PANELS_PER_BAY, kozep: bays - 1, veg: 2, last_bay_m: last, cut: last < BAY_M - 0.005 };
+    tot.fm += L; tot.bays += bays; tot.panels += row.panels; tot.kozep += row.kozep; tot.veg += 2;
     if (row.cut) tot.cut.push({ name: s.name, width_m: last });
-    out.push(row); prevFence = true;
+    out.push(row);
   }
   tot.fm = Math.round(tot.fm * 100) / 100;
   return { sections: out, total: tot };
@@ -171,7 +168,7 @@ export async function routeJobs(request, env, url, user, p, m) {
     const rows = list.map((s, i) => {
       const kind = s.kind === 'nyilas' ? 'nyilas' : 'kerites';
       return { name: str(s.name, 'szakasz neve', { max: 80 }) || (kind === 'nyilas' ? 'Kapu' : `${i + 1}. szakasz`), kind,
-        length_m: num(s.length_m, 'hossz', { min: 0.1, max: 2000 }), corner: s.corner ? 1 : 0 };
+        length_m: num(s.length_m, 'hossz', { min: 0.1, max: 2000 }), corner: 0 };
     });
     await db.batch([
       db.prepare('DELETE FROM job_sections WHERE job_id = ?').bind(id),

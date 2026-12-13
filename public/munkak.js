@@ -110,7 +110,6 @@ function sectionRow(s, i) {
     <select name="kind" aria-label="Típus"><option value="kerites" ${s.kind !== 'nyilas' ? 'selected' : ''}>Kerítés</option><option value="nyilas" ${s.kind === 'nyilas' ? 'selected' : ''}>Kapu (kimarad)</option></select>
     <input name="name" value="${esc(s.name || '')}" placeholder="pl. utcafront" maxlength="80" aria-label="Név">
     <span class="slen"><input name="length_m" type="number" inputmode="decimal" step="0.01" min="0.1" value="${s.length_m ?? ''}" placeholder="hossz" aria-label="Hossz (m)"><small>m</small></span>
-    <label class="check small ${s.kind === 'nyilas' || i === 0 ? 'invisible' : ''}"><input type="checkbox" name="corner" ${s.corner ? 'checked' : ''}> sarokkal az előzőhöz</label>
     <button class="btn sm ghost" type="button" data-del-section="${i}" aria-label="Törlés">✕</button></div>`;
 }
 function renderSections() {
@@ -122,7 +121,7 @@ function renderSections() {
     body = `<div id="srows">${rows.map(sectionRow).join('')}</div>
       <div class="row-btns wrap"><button class="btn sm" type="button" data-add-section="kerites">+ Kerítésszakasz</button><button class="btn sm" type="button" data-add-section="nyilas">+ Kapu</button>
       <span class="spacer"></span><button class="btn" type="button" data-act="cancel-sections">Mégse</button><button class="btn primary" type="button" data-act="save-sections">Mentés</button></div>
-      <p class="muted small">Sorban, ahogy körbejárod: minden kerítésszakasz két végoszloppal zár. Ha két szakasz sarokban találkozik, pipáld a „sarokkal” jelölőt: ott egy közös oszlop lesz. A kapu helye kimarad.</p>`;
+      <p class="muted small">Sorban, ahogy körbejárod. Minden kerítésszakasz két végoszloppal zár, a sarokban is (ott 2 végoszlop áll). A kapu helye kimarad.</p>`;
   } else if (!rows.length) {
     body = `<p class="muted">Még nincs felmérés.${d.job.est_length_m ? ` Becsült hossz: ${m2(d.job.est_length_m)}.` : ''}</p>
       <button class="btn primary" type="button" data-act="edit-sections">Felmérés felvitele</button>`;
@@ -131,8 +130,8 @@ function renderSections() {
       ${rows.map((s) => s.kind === 'nyilas'
         ? `<tr class="muted"><td>${esc(s.name)}</td><td class="num">${m2(s.length_m)}</td><td colspan="5">kapu, kimarad</td></tr>`
         : `<tr><td>${esc(s.name)}</td><td class="num">${m2(s.length_m)}</td><td class="num">${s.bays}</td><td class="num">${s.panels}</td><td class="num">${s.kozep}</td><td class="num">${s.veg}</td>
-          <td class="small">${[s.corner ? 'sarok az előzővel' : '', s.cut ? `<span class="warn-t">utolsó mező ${fmt(s.last_bay_m * 100, 0)} cm: 4 vágott panel</span>` : ''].filter(Boolean).join(' · ')}</td></tr>`).join('')}
-      </tbody><tfoot><tr><th>Összesen</th><th class="num">${m2(t.fm)}</th><th class="num">${t.bays}</th><th class="num">${t.panels}</th><th class="num">${t.kozep}</th><th class="num">${t.veg}</th><th class="small">${t.corners ? `${t.corners} sarok` : ''}</th></tr></tfoot></table></div>
+          <td class="small">${s.cut ? `<span class="warn-t">utolsó mező ${fmt(s.last_bay_m * 100, 0)} cm: 4 vágott panel</span>` : ''}</td></tr>`).join('')}
+      </tbody><tfoot><tr><th>Összesen</th><th class="num">${m2(t.fm)}</th><th class="num">${t.bays}</th><th class="num">${t.panels}</th><th class="num">${t.kozep}</th><th class="num">${t.veg}</th><th class="small">${t.cut.length ? `${t.cut.length} vágott mező` : ''}</th></tr></tfoot></table></div>
       <button class="btn sm" type="button" data-act="edit-sections">✎ Felmérés módosítása</button>`;
   }
   $('#job-sections').innerHTML = `<div class="card-head"><h2>Felmérés</h2>${t.fm ? `<span class="badge plan">${m2(t.fm)} kerítés</span>` : ''}</div>${body}`;
@@ -198,7 +197,7 @@ function renderInstall() {
 // ------------------------------------------------------------ események
 function readSections() {
   return $$('#srows .srow').map((r) => ({ kind: r.querySelector('[name="kind"]').value, name: r.querySelector('[name="name"]').value,
-    length_m: r.querySelector('[name="length_m"]').value, corner: r.querySelector('[name="corner"]').checked }));
+    length_m: r.querySelector('[name="length_m"]').value }));
 }
 function onInput(e) {
   if (e.target.closest('#srows') && e.target.name === 'kind') { js.editSections = readSections(); renderSections(); }
@@ -218,7 +217,7 @@ async function onClick(e) {
   }
   if (d.act === 'edit-sections') { js.editSections = js.detail.sections.map((s) => ({ ...s })); if (!js.editSections.length) js.editSections.push({ kind: 'kerites', name: '', length_m: '' }); return renderSections(); }
   if (d.act === 'cancel-sections') { js.editSections = null; return renderSections(); }
-  if (d.addSection) { js.editSections = readSections(); js.editSections.push({ kind: d.addSection, name: d.addSection === 'nyilas' ? 'Kapu' : '', length_m: '', corner: false }); renderSections(); $$('#srows .srow input[name="length_m"]').pop()?.focus(); return; }
+  if (d.addSection) { js.editSections = readSections(); js.editSections.push({ kind: d.addSection, name: d.addSection === 'nyilas' ? 'Kapu' : '', length_m: '' }); renderSections(); $$('#srows .srow input[name="length_m"]').pop()?.focus(); return; }
   if (d.delSection !== undefined) { js.editSections = readSections(); js.editSections.splice(+d.delSection, 1); return renderSections(); }
   if (d.act === 'save-sections') {
     const list = readSections().filter((s) => s.length_m !== '');

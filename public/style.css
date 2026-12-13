@@ -201,11 +201,12 @@ td.sel input, th.sel input { width: 20px; height: 20px; accent-color: var(--red)
 .row-btns.wrap { flex-wrap: wrap; }
 .btn.ghost { background: transparent; color: var(--muted); }
 .badge.plan { background: var(--line); color: var(--ink); }
-.task { border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; background: var(--input); }
-.task.st-folyamatban { border-left-color: var(--info); }
-.task.st-kesz { border-left-color: var(--ok); }
-.task.st-reszben { border-left-color: var(--warn); }
-.task.st-nem { border-left-color: var(--danger); }
+.task { --c: var(--line); position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 10px 16px; margin-bottom: 8px; background: var(--input); }
+.task::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--c); }
+.task.st-folyamatban { --c: var(--info); }
+.task.st-kesz { --c: var(--ok); }
+.task.st-reszben { --c: var(--warn); }
+.task.st-nem { --c: var(--danger); }
 .task-main { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px; }
 .task .qty-txt { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .task .row-btns .btn.sm { min-height: 38px; }
@@ -297,17 +298,18 @@ label > select:disabled { opacity: .6; }
 .wday-head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; background: none; border: 0; color: var(--ink); font: inherit; padding: 2px 2px 4px; cursor: pointer; text-align: left; }
 .wday-head .small { color: var(--muted); white-space: nowrap; }
 .wtasks { display: grid; gap: 4px; margin: 4px 0; }
-.tchip { display: flex; justify-content: space-between; gap: 6px; padding: 6px 8px; font-size: .8rem; border-radius: 6px; background: var(--input); border-left: 3px solid var(--line); cursor: grab; }
+.tchip { --c: var(--line); position: relative; overflow: hidden; display: flex; justify-content: space-between; gap: 6px; padding: 6px 8px 6px 11px; font-size: .8rem; border-radius: 6px; background: var(--input); cursor: grab; }
+.tchip::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--c); }
 .tchip span { overflow: hidden; text-overflow: ellipsis; }
 .tchip b { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tchip.extra { background: color-mix(in srgb, var(--input) 70%, transparent); }
 .tchip.dragging { opacity: .4; }
 .wfoot { margin-top: auto; padding-top: 4px; }
 .wadd { align-self: flex-start; margin-top: 4px; }
-.st-folyamatban.tchip { border-left-color: var(--info); }
-.st-kesz.tchip { border-left-color: var(--ok); }
-.st-reszben.tchip { border-left-color: var(--warn); }
-.st-nem.tchip { border-left-color: var(--danger); }
+.st-folyamatban.tchip { --c: var(--info); }
+.st-kesz.tchip { --c: var(--ok); }
+.st-reszben.tchip { --c: var(--warn); }
+.st-nem.tchip { --c: var(--danger); }
 .wday.st-done, .mday.st-done { border-top-color: var(--ok); }
 .wday.st-part, .mday.st-part { border-top-color: var(--warn); }
 .wday.st-miss, .mday.st-miss { border-top-color: var(--danger); }

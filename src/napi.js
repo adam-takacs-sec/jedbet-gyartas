@@ -111,7 +111,7 @@ async function getTask(db, id) {
   return t;
 }
 
-async function createRun(db, { name, startedAt, target }) {
+export async function createRun(db, { name, startedAt, target }) {
   const { results: sensors } = await db.prepare('SELECT id FROM sensors WHERE active = 1').all();
   if (!sensors.length) bad('Nincs aktív szenzor a kötéshez. Zárd le kötés nélkül, vagy kapcsolj be egy szenzort.');
   const row = await db.prepare(

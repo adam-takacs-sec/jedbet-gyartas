@@ -21,6 +21,15 @@ Pi (jedbet_agent.py) ── HTTPS ───────┘  /device/readings, /d
 | `pi/jedbet_agent.py` | Percenként szenzorok → felhő (helyi pufferrel); nyomtatási sor → `niimctl.py`; dugaljak (Shelly) |
 | `pi/install.sh` | A Pi-n: telepíti az ügynököt, leállítja a régi szolgáltatásokat, tokent generál |
 
+## Most (kezdőlap)
+
+- Mindig a következő lépés egy nagy gombbal: **Kiforgatás** (ha egy kötés elérte a küszöböt) → **Öntés indítása** → **Öntés kész**.
+- Öntés indítása: a mára tervezett öntést indítja, ha van, különben új feladatot nyit; a napot is elindítja.
+- Öntés kész: darab mintánként (+/−); ebből lezárulnak a feladatok, indul a kötés minden aktív szenzorral (48 h küszöb), és a doboz automatikája átáll rá.
+- Kiforgatás: a sablonban maradt darabokból javaslat (panel 12-esével raklapra, oszlop darabra), átírható; egy gombbal rögzít, címkét nyomtat, és ha minden kint van, lezárja a kötést.
+- Mellette: kötődoboz most, heti cél (6 000 Ft/öntött elem, 750 000 Ft/hét, napi 25 elem vonallal), sablonban lévő kötések.
+- API: `GET /api/now`, `POST /api/now/pour-start`, `/api/now/pour-finish`, `/api/now/pour-cancel`, `/api/now/demold/:id` (`src/now.js`).
+
 ## Napi lap
 
 - Nézetek: Nap / Hét / Hónap. A nap fejléce mutatja az állapotot (Terv → Folyamatban → Lezárva), a terv teljesítését és egy idővonalat (nap, munkások, öntések). Hét nézetben a feladat áthúzható másik napra.

@@ -1,6 +1,7 @@
 import { computeMaturity, hoursToTarget, maturityInit, maturityAdd, maturityResult } from './maturity.js';
 import { TEMPLATES, PANEL_TEMPLATES, TZ, HttpError, bad, notFound, json, body, num, str, localDate, localDateTime } from './util.js';
 import { routeNap, HOURS_SQL } from './napi.js';
+import { routeNow } from './now.js';
 import { BOX_DEFAULTS, cleanSettings, decide, phaseAt, PHASE_NAMES, coolStartMs } from './box.js';
 import { livePage } from './live.js';
 
@@ -241,6 +242,10 @@ async function routeApi(request, env, url, user) {
   if (p === '/api/me' && m === 'GET') return json(user);
   const napRes = await routeNap(request, env, url, user, p, m);
   if (napRes) return napRes;
+  if (p.startsWith('/api/now')) {
+    const nowRes = await routeNow(request, env, url, user, p, m, { runStatusMany, startBox, stopBox, boxState, createPallets, getMeta });
+    if (nowRes) return nowRes;
+  }
 
   if (p === '/api/config' && m === 'GET') {
     return json({ templates: TEMPLATES, panelTemplates: PANEL_TEMPLATES, statuses: POUR_STATUSES, palletStatuses: PALLET_STATUSES });
@@ -357,34 +362,8 @@ async function routeApi(request, env, url, user) {
     const b = await body(request);
     const run = await db.prepare('SELECT * FROM curing_runs WHERE id = ?').bind(+r[1]).first();
     if (!run) notFound();
-    const template = str(b.template, 'minta', { required: true, max: 60 });
-    if (!TEMPLATES.includes(template)) bad('Ismeretlen minta');
-    const count = num(b.panel_count, 'darabszám', { min: 1, max: 200 });
-    if (!Number.isInteger(count)) bad('A darabszám egész szám legyen');
-    const demolded = b.demolded_at ? new Date(b.demolded_at) : new Date();
-    if (Number.isNaN(demolded.getTime()) || demolded.toISOString() < run.started_at) bad('Érvénytelen kiforgatási idő');
-    // Pillanatkép a kiforgatáskori érettségről, hogy a raklap adata később se változzon.
-    const st = await runStatus(db, { ...run, ended_at: demolded.toISOString() }, false, { useCache: false });
-    const gov = st.sensors.find((x) => x.sensor_id === st.governing_sensor);
-    const specimens = st.sensors.filter((x) => x.role === 'specimen' && x.min_temp !== null);
-    const minTemp = specimens.length ? Math.min(...specimens.map((x) => x.min_temp)) : null;
-    const day = localDate(demolded).slice(2).replace(/-/g, '');
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const { n } = await db.prepare('SELECT COUNT(*) AS n FROM pallets WHERE serial LIKE ?').bind(`JB-${day}-%`).first();
-      const serial = `JB-${day}-${String(n + 1 + attempt).padStart(2, '0')}`;
-      try {
-        const row = await db.prepare(
-          `INSERT INTO pallets (serial, run_id, template, panel_count, poured_at, demolded_at, note,
-             te_at_demold, ns_at_demold, min_temp, governing_sensor, created_by)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`)
-          .bind(serial, run.id, template, count, run.started_at, demolded.toISOString(), str(b.note, 'megjegyzés'),
-            gov ? gov.eq_age_h : null, gov ? gov.nurse_saul : null, minTemp, gov ? gov.label : null, user.email).first();
-        return json({ ...row, label: { poured: localDateTime(new Date(run.started_at)), demolded: localDateTime(demolded) } });
-      } catch (e) {
-        if (!String(e).includes('UNIQUE')) throw e;
-      }
-    }
-    throw new HttpError(409, 'Nem sikerült sorszámot adni, próbáld újra');
+    const [row] = await createPallets(db, run, [{ template: b.template, count: b.panel_count, note: b.note }], b.demolded_at, user);
+    return json(row);
   }
   if ((r = p.match(/^\/api\/pallets\/(\d+)$/)) && m === 'PATCH') {
     const b = await body(request);
@@ -799,6 +778,49 @@ async function jobSummary(db, jobId) {
   ]).then((r) => [r[0].results[0], r[1].results[0], r[2]]);
   const total_m = stages.reduce((a, s) => a + s.length_m, 0);
   return { stages: details, summary, install: { total_m, done_m: details.reduce((a, x) => a + x.done_m, 0), auto_m: prog.done_m, hours: labor.hours, cost: labor.cost, work_days: labor.days, days } };
+}
+
+// Raklapok rögzítése egy kötésből (egy vagy több egyszerre). A kiforgatáskori érettségről
+// pillanatképet teszünk el, hogy a raklap adata később se változzon.
+async function createPallets(db, run, items, demoldedAt, user) {
+  const clean = items.map((it) => {
+    const template = str(it.template, 'minta', { required: true, max: 60 });
+    if (!TEMPLATES.includes(template)) bad('Ismeretlen minta');
+    const count = num(it.count, 'darabszám', { min: 1, max: 200 });
+    if (!Number.isInteger(count)) bad('A darabszám egész szám legyen');
+    return { template, count, note: str(it.note, 'megjegyzés') };
+  });
+  if (!clean.length) bad('Nincs mit rögzíteni');
+  if (clean.length > 30) bad('Egyszerre legfeljebb 30 raklap');
+  const demolded = demoldedAt ? new Date(demoldedAt) : new Date();
+  if (Number.isNaN(demolded.getTime()) || demolded.toISOString() < run.started_at) bad('Érvénytelen kiforgatási idő');
+  const st = await runStatus(db, { ...run, ended_at: demolded.toISOString() }, false, { useCache: false });
+  const gov = st.sensors.find((x) => x.sensor_id === st.governing_sensor);
+  const specimens = st.sensors.filter((x) => x.role === 'specimen' && x.min_temp !== null);
+  const minTemp = specimens.length ? Math.min(...specimens.map((x) => x.min_temp)) : null;
+  const day = localDate(demolded).slice(2).replace(/-/g, '');
+  const label = { poured: localDateTime(new Date(run.started_at)), demolded: localDateTime(demolded) };
+  const out = [];
+  for (const it of clean) {
+    let row = null;
+    for (let attempt = 0; attempt < 5 && !row; attempt++) {
+      const { n } = await db.prepare('SELECT COUNT(*) AS n FROM pallets WHERE serial LIKE ?').bind(`JB-${day}-%`).first();
+      const serial = `JB-${day}-${String(n + 1 + attempt).padStart(2, '0')}`;
+      try {
+        row = await db.prepare(
+          `INSERT INTO pallets (serial, run_id, template, panel_count, poured_at, demolded_at, note,
+             te_at_demold, ns_at_demold, min_temp, governing_sensor, created_by)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`)
+          .bind(serial, run.id, it.template, it.count, run.started_at, demolded.toISOString(), it.note,
+            gov ? gov.eq_age_h : null, gov ? gov.nurse_saul : null, minTemp, gov ? gov.label : null, user.email).first();
+      } catch (e) {
+        if (!String(e).includes('UNIQUE')) throw e;
+      }
+    }
+    if (!row) throw new HttpError(409, 'Nem sikerült sorszámot adni, próbáld újra');
+    out.push({ ...row, label });
+  }
+  return out;
 }
 
 // A kötés állapota szenzoronként. Alapból a run_sensor_cache-ből folytatja a számítást, így

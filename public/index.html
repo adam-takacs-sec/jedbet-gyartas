@@ -22,7 +22,8 @@
   <nav class="tabs" role="tablist">
     <!-- A Gyártás fül egyelőre rejtve; a kódja megvan. -->
     <button role="tab" data-tab="gyartas" hidden>Gyártás</button>
-    <button role="tab" data-tab="nap" aria-selected="true">Napi lap</button>
+    <button role="tab" data-tab="most" aria-selected="true">Most</button>
+    <button role="tab" data-tab="nap">Napi lap</button>
     <button role="tab" data-tab="erleles">Kötés</button>
     <button role="tab" data-tab="raktar">Raktár</button>
     <button role="tab" data-tab="munkak">Munkák</button>
@@ -75,8 +76,42 @@
       </div>
     </section>
 
+    <!-- MOST -->
+    <section id="tab-most" class="tab">
+      <div id="most-next"></div>
+      <div class="grid2">
+        <div class="card" id="most-box"></div>
+        <div class="card" id="most-week"></div>
+      </div>
+      <div class="card" id="most-runs"></div>
+    </section>
+
+    <dialog id="finish-dialog" class="dialog narrow" aria-labelledby="finish-title">
+      <form id="finish-form">
+        <div class="card-head"><h2 id="finish-title">Öntés kész · mennyi lett?</h2><button class="btn sm" type="button" id="finish-cancel">Mégse</button></div>
+        <div id="finish-rows"></div>
+        <label class="check"><input type="checkbox" id="finish-auto" checked> Kötés indul, és a doboz fűtése automatikusan megy</label>
+        <p class="total-line" id="finish-total"></p>
+        <button class="btn success big" type="submit">Mentés</button>
+      </form>
+    </dialog>
+
+    <dialog id="demold-dialog" class="dialog narrow" aria-labelledby="demold-title">
+      <form id="demold-form">
+        <div class="card-head"><h2 id="demold-title">Kiforgatás</h2><button class="btn sm" type="button" id="demold-cancel">Mégse</button></div>
+        <p class="small" id="demold-info"></p>
+        <p class="small neg" id="demold-warn" hidden></p>
+        <div id="demold-rows"></div>
+        <div class="row-btns"><button class="btn sm" type="button" data-add-pallet="">+ Raklap</button><button class="btn sm" type="button" data-add-pallet="Középoszlop">+ Oszlop</button></div>
+        <label class="check"><input type="checkbox" id="demold-print" checked> Raklapcímkék nyomtatása</label>
+        <label class="check" id="demold-close-label"><input type="checkbox" id="demold-close"> Minden kint van, a kötés lezárul</label>
+        <p class="total-line" id="demold-total"></p>
+        <button class="btn success big" type="submit" id="demold-submit">Rögzítés</button>
+      </form>
+    </dialog>
+
     <!-- NAPI LAP -->
-    <section id="tab-nap" class="tab">
+    <section id="tab-nap" class="tab" hidden>
       <div class="plan-bar">
         <div class="seg" role="group" aria-label="Nézet">
           <button type="button" data-view="day">Nap</button>

@@ -3,6 +3,7 @@
 import { $, $$, esc, fmt, fmtTime, ago, api, toast, formData, ft, hhmm } from './lib.js';
 import { initNap, loadNap, loadWorkers } from './nap.js';
 import { initJobs, loadJobs } from './munkak.js';
+import { initMost, loadMost } from './most.js';
 
 const state = { config: null, mix: null, mixes: [], sensors: [], charts: {}, selectedJob: null, openRun: null };
 
@@ -11,7 +12,7 @@ function showTab(name) {
   $$('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
   $$('.tab').forEach((s) => (s.hidden = s.id !== `tab-${name}`));
   try { localStorage.setItem('tab', name); } catch {}
-  ({ nap: loadNap, munkasok: loadWorkers, gyartas: loadMixes, erleles: loadCuring, raktar: loadInventory, munkak: loadJobs })[name]?.();
+  ({ most: loadMost, nap: loadNap, munkasok: loadWorkers, gyartas: loadMixes, erleles: loadCuring, raktar: loadInventory, munkak: loadJobs })[name]?.();
 }
 $$('.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
@@ -864,9 +865,10 @@ async function loadWeather() {
   initJobs(state.config);
   $('#pallet-filter').innerHTML = '<option value="">Minden státusz</option>' + state.config.palletStatuses.map((s) => `<option>${esc(s)}</option>`).join('');
   await initNap(state.config);
-  let tab = 'nap';
-  try { tab = localStorage.getItem('tab') || tab; } catch {}
-  if (!$(`.tabs button[data-tab="${tab}"]`) || $(`.tabs button[data-tab="${tab}"]`).hidden) tab = 'nap';
+  initMost({ printPalletLabels, showTab });
+  // Megnyitáskor mindig a Most fül (a ?tab=… felülírja, pl. a műhelykijelzőn).
+  let tab = new URLSearchParams(location.search).get('tab') || 'most';
+  if (!$(`.tabs button[data-tab="${tab}"]`) || $(`.tabs button[data-tab="${tab}"]`).hidden) tab = 'most';
   showTab(tab);
   // ?s=… (új címkék; a Cloudflare-belépés után is megmarad) vagy #s=… (régi címkék)
   const qs = new URLSearchParams(location.search).get('s');

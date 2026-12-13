@@ -674,3 +674,72 @@ span.tick { cursor: default; opacity: .7; }
   .week { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 }
 @media (max-width: 480px) { .wday { grid-template-columns: 76px minmax(0, 1fr); column-gap: 8px; } }
+
+/* ===== Kötés fül ===== */
+.k-hero .card-head { align-items: flex-start; }
+.kwarn { background: color-mix(in srgb, var(--warn) 16%, transparent); border-left: 4px solid var(--warn); border-radius: 6px; padding: 8px 12px; margin: 8px 0; }
+.kok { background: color-mix(in srgb, var(--ok) 16%, transparent); border-left: 4px solid var(--ok); border-radius: 6px; padding: 8px 12px; margin: 8px 0; }
+.kphases { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; list-style: none; padding: 0; margin: 6px 0 14px; counter-reset: ph; }
+.kphases li { position: relative; padding: 8px 6px 6px; border-radius: 6px; background: var(--input); text-align: center; font-size: .85rem; color: var(--muted); }
+.kphases li b { display: block; font-weight: 700; }
+.kphases li span { display: block; font-size: .75rem; min-height: 1.1em; font-variant-numeric: tabular-nums; }
+.kphases li.done { color: var(--ink); background: color-mix(in srgb, var(--ok) 18%, var(--input)); }
+.kphases li.cur { color: #fff; background: var(--info); box-shadow: 0 0 0 2px color-mix(in srgb, var(--info) 45%, transparent); }
+.kstats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.kstats > div { background: var(--input); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.kstats span { display: block; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.kstats b { display: block; font-size: 2rem; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kstats b small { font-size: .9rem; color: var(--muted); font-weight: 600; }
+.kstats em { display: block; font-style: normal; font-size: .78rem; color: var(--muted); }
+.kstats .bar { margin: 6px 0 0; }
+.kplugs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0 4px; }
+.kdot { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--input); color: var(--muted); font: inherit; font-size: .9rem; cursor: pointer; }
+.kdot b { color: var(--ink); }
+.kdot i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.kdot.on i { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+.kdot[data-plug="venti"].on i { background: var(--info); box-shadow: 0 0 8px var(--info); }
+.kreason { flex: 1 1 260px; }
+.kdemold { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
+.kdemold label { margin: 0; min-width: 220px; }
+.k-chart { height: 340px; }
+.klegend { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.klegend i { display: inline-block; width: 14px; height: 6px; border-radius: 2px; margin-left: 8px; }
+.lg-heat { background: rgba(217,154,30,.9); } .lg-fan { background: rgba(61,143,209,.9); } .lg-now { background: rgba(214,40,40,.8); width: 2px !important; height: 12px !important; }
+.kmap { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 240px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.kmap figure { margin: 0; }
+.kmap figcaption { text-align: center; font-size: .8rem; color: var(--muted); margin-top: 4px; }
+.kmap svg { width: 100%; height: auto; display: block; }
+.kbox { fill: var(--input); stroke: var(--line); stroke-width: 2; }
+.klbl { fill: var(--muted); font-size: 11px; }
+.kmap-dot text { fill: #fff; font-size: 12px; font-weight: 800; }
+.kmap-dot.stale circle { opacity: .5; }
+.klist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.klist li { display: grid; grid-template-columns: 12px 1fr auto; gap: 4px 10px; align-items: center; padding: 8px 10px; border-radius: 8px; background: var(--input); }
+.klist li i { width: 12px; height: 12px; border-radius: 50%; }
+.klist li span small { display: block; color: var(--muted); font-size: .78rem; }
+.klist li b { font-variant-numeric: tabular-nums; }
+.klist li em { grid-column: 2 / -1; color: var(--danger); font-style: normal; font-size: .8rem; }
+.klist li.stale { outline: 1px solid var(--danger); }
+#k-hist tbody tr { cursor: pointer; }
+#k-hist tbody tr:hover td { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+#k-settings h3 { margin-top: 1.4rem; }
+.ksensor { display: grid; grid-template-columns: 1.4fr 1.2fr .7fr .5fr .8fr .8fr .8fr auto auto; gap: 8px; align-items: end; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ksensor .id { grid-column: 1 / -1; font-size: .75rem; color: var(--muted); font-family: ui-monospace, monospace; }
+.ksensor label { margin: 0; }
+.ksensor select, .ksensor input:not([type="checkbox"]) { display: block; width: 100%; margin-top: 4px; min-height: 40px; padding: 6px 8px; font: inherit; color: var(--ink); background: var(--input); border: 1px solid var(--line); border-radius: 8px; }
+.ksensor input[type="color"] { padding: 2px; }
+.form2 .full { grid-column: 1 / -1; }
+@media (max-width: 900px) {
+  .kstats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kmap { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .kmap .klist { grid-column: 1 / -1; }
+  .ksensor { grid-template-columns: 1fr 1fr 1fr; }
+  .ksensor label:first-of-type { grid-column: 1 / -1; }
+}
+@media (max-width: 520px) {
+  .kphases { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
+  .kphases li { font-size: .7rem; padding: 6px 2px; }
+  .kstats b { font-size: 1.6rem; }
+  .k-chart { height: 300px; }
+  .hide-sm { display: none; }
+}

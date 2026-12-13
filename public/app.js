@@ -4,6 +4,7 @@ import { $, $$, esc, fmt, fmtTime, ago, api, toast, formData, ft, hhmm } from '.
 import { initNap, loadNap, loadWorkers, openTaskForm } from './nap.js';
 import { initJobs, loadJobs } from './munkak.js';
 import { initMost, loadMost } from './most.js';
+import { initKotes, loadKotes } from './kotes.js';
 
 const state = { config: null, mix: null, mixes: [], sensors: [], charts: {}, selectedJob: null, openRun: null };
 
@@ -12,7 +13,7 @@ function showTab(name) {
   $$('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
   $$('.tab').forEach((s) => (s.hidden = s.id !== `tab-${name}`));
   try { localStorage.setItem('tab', name); } catch {}
-  ({ most: loadMost, nap: loadNap, munkasok: loadWorkers, gyartas: loadMixes, erleles: loadCuring, raktar: loadInventory, munkak: loadJobs })[name]?.();
+  ({ most: loadMost, nap: loadNap, munkasok: loadWorkers, gyartas: loadMixes, erleles: loadKotes, raktar: loadInventory, munkak: loadJobs })[name]?.();
 }
 $$('.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
@@ -149,262 +150,8 @@ async function sendLabel(pourId, info) {
   setTimeout(loadStatus, 4000);
 }
 
-// ===================================================================
-// Kötés
-// ===================================================================
+// A Kötés fül a kotes.js-ben van; itt csak a raklap-adatlap grafikonja maradt.
 const ROLE_HU = { air: 'levegő', floor: 'padló', specimen: 'próbatest' };
-async function loadSensors() {
-  const { sensors, device } = await api('/api/sensors');
-  state.sensors = sensors;
-  $('#sensor-cards').innerHTML = sensors.filter((s) => s.active).map((s) => {
-    const stale = !s.last_ts || Date.now() - Date.parse(s.last_ts) > 20 * 60000;
-    return `<div class="sensor"><div class="l">${esc(s.label)} · ${ROLE_HU[s.role] || s.role}</div>
-      <div class="t">${s.last_temp === null ? '–' : fmt(s.last_temp, 1) + ' °C'}</div>
-      <div class="l ${stale ? 'neg' : ''}">${s.last_ts ? ago(s.last_ts) : 'nincs adat'}</div></div>`;
-  }).join('') || '<p class="muted">Még nem jött adat a Pi-ről.</p>';
-
-  $('#sensor-settings').innerHTML = sensors.map((s) => `
-    <form class="sensor-row" data-id="${esc(s.id)}">
-      <span class="id">${esc(s.id)}</span>
-      <label>Név<input name="label" value="${esc(s.label)}" maxlength="60" required></label>
-      <label>Szerep<select name="role"><option value="specimen" ${s.role === 'specimen' ? 'selected' : ''}>próbatest</option><option value="air" ${s.role === 'air' ? 'selected' : ''}>levegő</option><option value="floor" ${s.role === 'floor' ? 'selected' : ''}>padló (csak mérés)</option></select></label>
-      <label>Eltolás (°C)<input name="offset_c" type="number" step="0.05" min="-5" max="5" value="${s.offset_c}"></label>
-      <label>Szín<input name="color" type="color" value="${esc(s.color || '#8f9296')}"></label>
-      <label class="check"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}> aktív</label>
-      <button class="btn sm" type="submit">Mentés</button>
-    </form>`).join('');
-
-  $('#run-sensors').innerHTML = sensors.filter((s) => s.active).map((s) =>
-    `<label class="check"><input type="checkbox" name="sensor_ids" value="${esc(s.id)}" checked> ${esc(s.label)}${s.role !== 'specimen' ? ` (${ROLE_HU[s.role]})` : ''}</label>`).join('');
-  return device;
-}
-$('#sensor-settings').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const f = e.target;
-  await api(`/api/sensors/${encodeURIComponent(f.dataset.id)}`, { method: 'PATCH',
-    body: { label: f.label.value, role: f.role.value, offset_c: f.offset_c.value, active: f.active.checked, color: f.color.value } });
-  toast('Szenzor mentve'); loadCuring();
-});
-
-// --- Okos dugaljak: fűtő, ventilátor ---
-const PLUG_NAMES = { futo: 'Fűtés', venti: 'Ventilátor' };
-function renderPlugs(all) {
-  state.plugs = all;
-  for (const [id, h] of Object.entries(all)) {
-    const want = !!h.desired?.on;
-    const a = h.actual;
-    const btn = $(`.plug-btn[data-plug="${id}"]`);
-    if (!btn) continue;
-    btn.disabled = false;
-    btn.textContent = `${PLUG_NAMES[id]} ${want ? 'kikapcsolása' : 'bekapcsolása'}`;
-    btn.className = 'btn plug-btn' + (want ? '' : ' primary');
-    const parts = [`Kért: <b>${want ? 'BE' : 'KI'}</b>`];
-    if (!a) parts.push('A Pi még nem jelentett.');
-    else {
-      const old = Date.now() - Date.parse(a.at) > 150000; // a szerver legfeljebb percenként írja
-      parts.push(a.on === null ? 'Tényleges: ismeretlen' : `Tényleges: <b>${a.on ? 'BE' : 'KI'}</b>${a.on ? `, ${fmt(a.apower, 0)} W` : ''}`);
-      if (old) parts.push(`<span class="neg">⚠ A Pi ${ago(a.at)} jelentett utoljára</span>`);
-      if (a.error) parts.push(`<span class="neg">⚠ ${esc(a.error)}</span>`);
-      if (!old && a.on !== null && a.on !== want) parts.push('(átállítás folyamatban…)');
-    }
-    $(`.plug-status[data-plug="${id}"]`).innerHTML = parts.join(' · ');
-  }
-}
-async function loadPlugs() {
-  try { renderPlugs(await api('/api/plugs', { quiet: true })); }
-  catch { $$('.plug-status').forEach((el) => (el.textContent = 'Az állapot nem érhető el.')); }
-}
-$$('.plug-btn').forEach((btn) => btn.addEventListener('click', async () => {
-  const id = btn.dataset.plug;
-  const on = !state.plugs?.[id]?.desired?.on;
-  if (state.box?.active && !confirm('Az automatika vezérli a dobozt. Kézi kapcsolással leáll az automatika. Folytatod?')) return;
-  btn.disabled = true;
-  try {
-    renderPlugs(await api(`/api/plugs/${id}`, { method: 'POST', body: { on } }));
-    toast(`${PLUG_NAMES[id]} ${on ? 'bekapcsolva' : 'kikapcsolva'}, a Pi 10 mp-en belül átállítja`);
-    loadBox();
-  } finally { btn.disabled = false; }
-}));
-
-// --- Kötődoboz automatika ---
-const BOX_FIELDS = ['delay_h', 'min_c', 'ramp_c_per_h', 'hold_c', 'max_air_c', 'hyst_c', 'cool_h', 'cool_end_c'];
-function renderBox(b) {
-  state.box = b;
-  $('#box-stop').hidden = !b.active;
-  $('#box-cool').hidden = !b.active || !!b.cool_started_at;
-  const ca = $('#box-coolat');
-  ca.hidden = !b.active || !!b.cool_started_at;
-  if (!ca.contains(document.activeElement)) ca.cool_at.value = b.cool_at ? toLocalInput(b.cool_at) : '';
-  $('#box-coolat-clear').hidden = !b.cool_at;
-  const f = $('#box-settings');
-  if (!f.contains(document.activeElement)) for (const k of BOX_FIELDS) f[k].value = b.settings[k];
-  let html;
-  if (!b.active) {
-    html = 'Ki van kapcsolva, a fűtést kézzel kapcsolod. Bekapcsolás: új kötésnél a jelölőnégyzettel, vagy egy nyitott kötésnél az „Automatika ezen a kötésen” gombbal.';
-    if (b.stopped_at) html += `<br>Utoljára leállítva: ${fmtTime(b.stopped_at)}${b.stopped_by && b.stopped_by !== 'auto' ? ` (${esc(b.stopped_by)})` : ''}.`;
-  } else {
-    const l = b.last;
-    const parts = [`Kötés: <b>${esc(b.run?.name || '#' + b.run?.id)}</b>`];
-    if (!l) parts.push('Várom a Pi első jelentését (10 mp-en belül)…');
-    else {
-      const old = Date.now() - Date.parse(l.at) > 150000; // a szerver legfeljebb percenként írja
-      parts.push(`Fázis: <b>${esc(b.phase_name)}</b>`);
-      if (l.target !== null) parts.push(`Cél: <b>${fmt(l.target, 1)} °C</b>`);
-      if (b.ramp_started_at && l.phase === 'felfutes') parts.push(`Felfűtés indult: ${hhmm(b.ramp_started_at)}${b.ramp_base !== null ? ` (${fmt(b.ramp_base, 1)} °C-ról)` : ''}`);
-      parts.push(l.air_max === undefined || l.air_max === null || l.air_max === l.air
-        ? `Levegő: <b>${l.air === null ? '–' : fmt(l.air, 1) + ' °C'}</b>`
-        : `Levegő: <b>${fmt(l.air_min, 1)} – ${fmt(l.air_max, 1)} °C</b> (leghidegebb – legmelegebb)`);
-      parts.push(`Fűtő: <b>${l.heater ? 'BE' : 'KI'}</b>, ventilátor: <b>${l.fan ? 'BE' : 'KI'}</b>`);
-      if (b.progress !== null) parts.push(`Kötés: <b>${Math.min(100, Math.round(b.progress * 100))}%</b>`);
-      if (b.cool_at && !b.cool_started_at) parts.push(`Időre kért hűtés: indul <b>${fmtTime(b.cool_start_at)}</b>, a doboz <b>${fmt(b.settings.cool_end_c, 0)} °C</b>-on <b>${fmtTime(b.cool_at)}</b>-ra`);
-      const warn = /Nincs friss|Túlmeleg/.test(l.reason);
-      parts.push(`<span class="${warn ? 'neg' : ''}">${warn ? '⚠ ' : ''}${esc(l.reason)}</span>`);
-      if (old) parts.push(`<span class="neg">⚠ A Pi ${ago(l.at)} jelentett utoljára, az automatika addig nem lép</span>`);
-    }
-    html = parts.join(" · ");
-  }
-  $('#box-status').innerHTML = html;
-  $$('[data-box-start]').forEach((x) => (x.hidden = b.active && b.run?.id === +x.dataset.boxStart));
-}
-async function loadBox() {
-  try { renderBox(await api('/api/box', { quiet: true })); }
-  catch { $('#box-status').textContent = 'Az automatika állapota nem érhető el.'; }
-}
-$('#box-cool').addEventListener('click', async () => {
-  if (!confirm('Most indítod a szabályozott hűtést? A beállított idő alatt hűti le a dobozt, utána kész.')) return;
-  renderBox(await api('/api/box/cool', { method: 'POST', body: {} })); toast('Hűtés elindítva');
-});
-function toLocalInput(iso) {
-  const d = new Date(iso);
-  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-  return d.toISOString().slice(0, 16);
-}
-$('#box-coolat').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const v = e.target.cool_at.value;
-  if (!v) return;
-  renderBox(await api('/api/box/cool-at', { method: 'POST', body: { cool_at: new Date(v).toISOString() } }));
-  toast('Időre kért hűtés beállítva');
-});
-$('#box-coolat-clear').addEventListener('click', async () => {
-  renderBox(await api('/api/box/cool-at', { method: 'POST', body: { cool_at: null } })); toast('Időre kért hűtés törölve');
-});
-$('#box-stop').addEventListener('click', async () => {
-  if (!confirm('Leállítod az automatikát? A fűtő és a ventilátor kikapcsol.')) return;
-  renderBox(await api('/api/box/stop', { method: 'POST', body: {} })); loadPlugs(); toast('Automatika leállítva');
-});
-$('#box-settings').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const f = e.target;
-  const body = Object.fromEntries(BOX_FIELDS.map((k) => [k, f[k].value]));
-  renderBox(await api('/api/box/settings', { method: 'POST', body })); toast('Beállítások mentve');
-});
-// --- Élő nézet link ---
-function renderLive(url) {
-  state.liveUrl = url;
-  $('#live-link').innerHTML = url ? `<a href="${esc(url)}" target="_blank" rel="noopener" style="word-break:break-all">${esc(url)}</a>` : '<span class="muted">Nincs aktív link.</span>';
-  $('#live-new').textContent = url ? 'Új link (a régi megszűnik)' : 'Link létrehozása';
-  $('#live-copy').hidden = $('#live-off').hidden = !url;
-}
-$('#live-box').addEventListener('toggle', async (e) => {
-  if (e.target.open) renderLive((await api('/api/live-link')).url);
-});
-$('#live-new').addEventListener('click', async () => {
-  if (state.liveUrl && !confirm('Új linket kérsz? Akinek a régi megvan, annál nem fog működni.')) return;
-  renderLive((await api('/api/live-link', { method: 'POST', body: {} })).url); toast('Link kész');
-});
-$('#live-copy').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(state.liveUrl); toast('Link másolva'); }
-  catch { prompt('Másold ki:', state.liveUrl); }
-});
-$('#live-off').addEventListener('click', async () => {
-  if (!confirm('Megszünteted a linket? Utána senki nem látja az élő nézetet.')) return;
-  renderLive((await api('/api/live-link', { method: 'POST', body: { disable: true } })).url); toast('Link megszüntetve');
-});
-$('#box-defaults').addEventListener('click', () => {
-  const f = $('#box-settings');
-  for (const k of BOX_FIELDS) f[k].value = state.box?.defaults?.[k] ?? '';
-});
-
-async function loadCuring() {
-  loadPlugs();
-  loadBox();
-  await loadSensors();
-  const [runs, pallets] = await Promise.all([api('/api/curing'), api('/api/pallets')]);
-  state.pallets = pallets;
-  const box = $('#runs');
-  Object.values(state.charts).forEach((c) => c.destroy()); state.charts = {};
-  if (!runs.length) { box.innerHTML = '<p class="muted">Nincs kötés. Öntés végén indíts egyet.</p>'; return; }
-  box.innerHTML = runs.map(runHtml).join('');
-  for (const r of runs) if (!r.ended_at || state.openRun === r.id) openRunChart(r.id);
-}
-
-const todayLocalInput = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
-
-function simpleKv(r, gov) {
-  const hours = (Date.parse(r.ended_at || new Date().toISOString()) - Date.parse(r.started_at)) / 3600000;
-  return `<div class="kv big">
-      <span>Kötés: <b>${Math.min(100, Math.round(r.progress * 100))}%</b></span>
-      <span>Öntés óta: <b>${fmt(hours, 0)} óra</b></span>
-      <span>Beton most: <b>${gov ? fmt(gov.last_temp, 1) + ' °C' : '–'}</b></span>
-    </div>`;
-}
-
-function runHtml(r) {
-  const badge = r.ended_at ? '<span class="badge ended">Lezárva</span>'
-    : r.ready ? '<span class="badge ready">Kiforgatható</span>'
-    : '<span class="badge wait">Kötés alatt</span>';
-  const frost = r.frost === 'fagy' ? '<span class="badge fagy">Fagy volt! 0 °C alatt</span>'
-    : r.frost === 'hideg' ? '<span class="badge hideg">5 °C alatt is járt</span>' : '';
-  const gov = r.sensors.find((s) => s.sensor_id === r.governing_sensor);
-  const gaps = r.sensors.flatMap((s) => s.gaps.map((g) => ({ ...g, label: s.label })));
-  const left = r.ready ? 'elérte' : r.hours_left === null ? '–' : `kb. ${fmt(r.hours_left, 0)} óra (a mostani hőmérséklettel)`;
-  const pals = (state.pallets || []).filter((p) => p.run_id === r.id);
-  const total = r.demolded_count ?? pals.reduce((a, p) => a + p.panel_count, 0);
-  return `<div class="run" data-run="${r.id}">
-    <div class="run-head"><div><div class="run-title">${esc(r.name)}</div>
-      <div class="muted small">Öntés vége: ${fmtTime(r.started_at)}${r.ended_at ? ` · lezárva: ${fmtTime(r.ended_at)}` : ''}</div></div>
-      <div>${badge} ${frost}</div></div>
-    <div class="bar ${r.ready ? 'done' : ''}"><i style="width:${Math.round(r.progress * 100)}%"></i></div>
-    ${chartMode === 'simple' ? simpleKv(r, gov) : `<div class="kv">
-      <span>Egyenértékű kor: <b>${fmt(r.eq_age_h, 1)} / ${fmt(r.target_te_h, 0)} óra</b></span>
-      <span>Hátra: <b>${left}</b></span>
-      <span>Döntő szenzor: <b>${gov ? esc(gov.label) : '–'}</b></span>
-      ${r.sensors.map((s) => s.role !== 'specimen'
-        ? `<span>${esc(s.label)} (${ROLE_HU[s.role] || s.role}): <b>${fmt(s.last_temp, 1)} °C</b> · min. ${fmt(s.min_temp, 1)} °C</span>`
-        : `<span>${esc(s.label)}: <b>${fmt(s.last_temp, 1)} °C</b> · ${fmt(s.eq_age_h, 1)} ó · NS ${fmt(s.nurse_saul, 0)} °C·h</span>`).join('')}
-    </div>`}
-    ${r.air_fallback ? '<p class="small muted">Nincs próbatest-szenzor, ezért a doboz leghidegebb levegő-szenzora dönt. A beton a levegőnél lassabban melegszik, ezért ez becslés.</p>' : ''}
-    ${gaps.length && chartMode === 'simple' ? '<p class="small neg">Volt adatkiesés; a részletes nézetben látszik, mikor.</p>' : ''}
-    ${gaps.length && chartMode === 'detail' ? `<p class="small neg">Adatkiesés: ${gaps.map((g) => `${esc(g.label)} ${fmtTime(g.from)} – ${fmtTime(g.to)} (${g.minutes} perc)`).join('; ')}. Ezalatt az érettség nem nőtt, vagyis az érték óvatos.</p>` : ''}
-    ${modeToggle()}
-    <div class="chart-box"><canvas id="chart-${r.id}"></canvas></div>
-
-    ${r.poured_count ? `<p class="small">Öntve: <b>${r.poured_count} db</b> · kiforgatva: <b>${total} db</b>${
-      total < r.poured_count ? (r.ended_at ? ` · <span class="neg">hiányzik ${r.poured_count - total} db (selejt?)</span>` : ` · még ${r.poured_count - total} db a sablonban`) : ''}</p>` : ''}
-    <h3>Raklapok ${pals.length ? `· ${pals.length} db, ${total} elem` : ''}</h3>
-    <div class="list">${pals.map((p) => `<button class="item" data-open-serial="${esc(p.serial)}" type="button">
-      <span><b>${esc(p.serial)}</b> · ${esc(p.template)} · ${p.panel_count} db</span>
-      <span class="muted small">kiforgatva ${fmtTime(p.demolded_at)}</span></button>`).join('') || '<p class="muted small">Még nincs kiforgatott raklap.</p>'}</div>
-
-    ${r.ended_at ? '' : `<form class="demold sub" data-demold="${r.id}" hidden>
-      <div class="row3">
-        <label>Minta<select name="template">${state.config.templates.map((t) => `<option ${t === state.lastTemplate ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
-        <label>Darab a raklapon<span class="qty"><button type="button" data-step="-1">−</button><input name="panel_count" type="number" inputmode="numeric" min="1" step="1" value="${state.lastCount || 12}" required><button type="button" data-step="1">+</button></span></label>
-        <label>Kiforgatás ideje<input name="demolded_at" type="datetime-local" value="${todayLocalInput()}"></label>
-        <label class="span3">Megjegyzés<input name="note" maxlength="500"></label>
-      </div>
-      ${r.ready ? '' : '<p class="small neg">Figyelem: a beton még nem érte el a kiforgatási küszöböt.</p>'}
-      <label class="check"><input type="checkbox" name="print" checked> Raklapcímke nyomtatása</label>
-      <div class="row-btns"><button class="btn success" type="submit">Raklap rögzítése</button><button class="btn" type="button" data-demold-cancel>Mégse</button></div>
-    </form>`}
-    <div class="row-btns">
-      ${r.ended_at ? '' : `<button class="btn primary sm" data-demold-open="${r.id}">Kiforgatás: új raklap</button>
-      <button class="btn sm" data-box-start="${r.id}" ${state.box?.active && state.box.run?.id === r.id ? 'hidden' : ''}>Automatika ezen a kötésen</button>
-      <button class="btn sm" data-end="${r.id}">Kötés lezárása</button>
-      <button class="btn sm" data-target="${r.id}" data-current="${r.target_te_h}">Küszöb módosítása</button>`}
-    </div></div>`;
-}
 
 // Nézet: 'simple' (kötés %) vagy 'detail' (hőmérsékletek + egyenértékű kor). Megjegyezzük.
 let chartMode = 'simple';
@@ -418,7 +165,6 @@ document.addEventListener('click', (e) => {
   chartMode = b.dataset.chartMode;
   try { localStorage.setItem('chartMode', chartMode); } catch {}
   $$('[data-chart-mode]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.chartMode === chartMode)));
-  if (!$('#tab-erleles').hidden) loadCuring();
   if (state.dialogRun && $('#pd-chart')) { state.dialogChart?.destroy(); state.dialogChart = curingChart($('#pd-chart'), state.dialogRun); }
 });
 
@@ -539,80 +285,6 @@ function curingChartDetail(canvas, r) {
   });
   return { destroy() { c1.destroy(); c2.destroy(); box.remove(); } };
 }
-
-async function openRunChart(id) {
-  const r = await api(`/api/curing/${id}`);
-  const cv = document.getElementById(`chart-${id}`);
-  if (!cv || typeof Chart === 'undefined') return;
-  state.charts[id]?.destroy();
-  state.charts[id] = curingChart(cv, r);
-}
-
-$('#runs').addEventListener('click', async (e) => {
-  const end = e.target.closest('[data-end]');
-  const tgt = e.target.closest('[data-target]');
-  const open = e.target.closest('[data-demold-open]');
-  const cancel = e.target.closest('[data-demold-cancel]');
-  const serial = e.target.closest('[data-open-serial]');
-  if (open) {
-    const f = $(`form[data-demold="${open.dataset.demoldOpen}"]`);
-    f.hidden = false; f.demolded_at.value = todayLocalInput(); f.panel_count.focus();
-  }
-  if (cancel) cancel.closest('form').hidden = true;
-  const boxStart = e.target.closest('[data-box-start]');
-  if (boxStart) {
-    const msg = state.box?.active
-      ? `Most a(z) „${state.box.run?.name}” kötés vezérli a dobozt. Átállítod erre?`
-      : 'Indítod az automatikus fűtést ezen a kötésen?';
-    if (confirm(msg)) {
-      renderBox(await api('/api/box/start', { method: 'POST', body: { run_id: +boxStart.dataset.boxStart } }));
-      toast('Automatika elindítva');
-    }
-  }
-  if (serial) openPallet(serial.dataset.openSerial);
-  if (end && confirm('Lezárod ezt a kötést? Utána nem számol tovább, és nem lehet hozzá raklapot rögzíteni.')) {
-    await api(`/api/curing/${end.dataset.end}`, { method: 'PATCH', body: { end: true } }); loadCuring();
-  }
-  if (tgt) {
-    const v = prompt('Új küszöb (egyenértékű kor, óra 20 °C-on):', tgt.dataset.current);
-    if (v) { await api(`/api/curing/${tgt.dataset.target}`, { method: 'PATCH', body: { target_te_h: v.replace(',', '.') } }); loadCuring(); }
-  }
-});
-
-$('#runs').addEventListener('submit', async (e) => {
-  const f = e.target.closest('form[data-demold]');
-  if (!f) return;
-  e.preventDefault();
-  const btn = f.querySelector('button[type="submit"]');
-  btn.disabled = true;
-  try {
-    const p = await api(`/api/curing/${f.dataset.demold}/pallets`, { method: 'POST', body: {
-      template: f.template.value, panel_count: parseInt(f.panel_count.value, 10), note: f.note.value,
-      demolded_at: f.demolded_at.value ? new Date(f.demolded_at.value).toISOString() : null } });
-    state.lastTemplate = p.template; state.lastCount = p.panel_count;
-    if (f.print.checked) await printPalletLabel(p);
-    else toast(`${p.serial} rögzítve`);
-    await loadCuring();
-  } finally { btn.disabled = false; }
-});
-
-$('#new-run-btn').addEventListener('click', async () => {
-  const f = $('#run-form'); f.hidden = false;
-  f.started_at.value = todayLocalInput();
-  if (!state.mixes.length) state.mixes = await api('/api/mixes?limit=15').catch(() => []);
-  $('#run-mix').innerHTML = '<option value="">—</option>' + state.mixes.map((m) => `<option value="${m.id}">#${m.id} · ${fmtTime(m.created_at)}</option>`).join('');
-  $('#run-mix').closest('label').hidden = !state.mixes.length;
-});
-$('#run-cancel').addEventListener('click', () => ($('#run-form').hidden = true));
-$('#run-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const f = e.target;
-  const ids = $$('input[name="sensor_ids"]:checked', f).map((x) => x.value);
-  await api('/api/curing', { method: 'POST', body: {
-    name: f.name.value, mix_id: f.mix_id.value || null, sensor_ids: ids, target_te_h: f.target_te_h.value, auto: f.auto.checked,
-    started_at: f.started_at.value ? new Date(f.started_at.value).toISOString() : null } });
-  f.hidden = true; f.reset(); toast('Kötés elindítva'); loadCuring();
-});
 
 // A címkét a Pi rajzolja ki (élesebb, mint a böngésző élsimított szövege);
 // innen csak a QR-kód mintája megy, a többi adat az adatbázisból.
@@ -879,6 +551,7 @@ async function loadWeather() {
   $('#pallet-filter').innerHTML = '<option value="">Minden státusz</option>' + state.config.palletStatuses.map((s) => `<option>${esc(s)}</option>`).join('');
   await initNap(state.config);
   initMost({ printPalletLabels, showTab, openTaskForm });
+  initKotes({ showTab });
   // Megnyitáskor mindig a Most fül (a ?tab=… felülírja, pl. a műhelykijelzőn).
   let tab = new URLSearchParams(location.search).get('tab') || 'most';
   if (!$(`.tabs button[data-tab="${tab}"]`) || $(`.tabs button[data-tab="${tab}"]`).hidden) tab = 'most';
@@ -889,6 +562,4 @@ async function loadWeather() {
   if (m) openPallet(decodeURIComponent(m[1]));
   loadStatus(); loadWeather();
   setInterval(loadStatus, 30000);
-  setInterval(() => { if (!$('#tab-erleles').hidden && !document.hidden) loadCuring(); }, 120000);
-  setInterval(() => { if (!$('#tab-erleles').hidden && !document.hidden) { loadPlugs(); loadBox(); } }, 10000);
 })();

@@ -163,7 +163,8 @@ export async function routeNow(request, env, url, user, p, m, h) {
     });
     await db.batch(stmts);
     let auto = false;
-    if (runId && b.auto !== false) { await h.startBox(db, runId, user.email); auto = true; }
+    // A doboz automatikája indul, és az időre kért hűtés az alap kiforgatási időre áll (pl. holnap 8:00).
+    if (runId && b.auto !== false) { await h.startBox(db, runId, user.email, await h.defaultDemoldAt(db)); auto = true; }
     return json({ ok: true, run_id: runId, auto, total, value: total * ELEMENT_VALUE_FT });
   }
 

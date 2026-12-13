@@ -205,68 +205,28 @@
 
     <!-- KÖTÉS -->
     <section id="tab-erleles" class="tab" hidden>
-      <div class="card">
-        <div class="card-head"><h2>Automatikus vezérlés</h2><span class="row-btns"><button class="btn sm" id="box-cool" type="button" hidden>Hűtés indítása most</button><button class="btn sm" id="box-stop" type="button" hidden>Automatika leállítása</button></span></div>
-        <div id="box-status" class="muted small">Betöltés…</div>
-        <form id="box-coolat" class="row-btns small" hidden><label>Kész legyen (a doboz a hűtés végi hőmérsékleten): <input type="datetime-local" name="cool_at" required></label><button class="btn sm" type="submit">Beállít</button><button class="btn sm" type="button" id="box-coolat-clear">Törlés</button></form>
-        <details class="sub">
-          <summary>Beállítások (felfűtés, tartás, biztonság)</summary>
-          <form id="box-settings" class="form2">
-            <label>Várakozás öntés után (óra)<input name="delay_h" type="number" step="any" min="0" max="24"></label>
-            <label>Fagyvédelem: legalább (°C)<input name="min_c" type="number" step="any" min="0" max="25"></label>
-            <label>Felfűtés (°C/óra)<input name="ramp_c_per_h" type="number" step="any" min="1" max="30"></label>
-            <label>Tartás (°C)<input name="hold_c" type="number" step="any" min="15" max="45"></label>
-            <label>Legmelegebb pont max. (°C, e fölött szünetel)<input name="max_air_c" type="number" step="any" min="25" max="60"></label>
-            <label>Hiszterézis (°C)<input name="hyst_c" type="number" step="any" min="0.2" max="5"></label>
-            <label>Hűtés hossza (óra)<input name="cool_h" type="number" step="any" min="0" max="6"></label>
-            <label>Levegő a hűtés végén (°C)<input name="cool_end_c" type="number" step="any" min="0" max="30"></label>
-            <div class="row-btns"><button class="btn primary" type="submit">Mentés</button><button class="btn" type="button" id="box-defaults">Alapértékek</button></div>
-          </form>
-          <p class="muted small">A fűtő a doboz <b>leghidegebb</b> levegő-szenzorát viszi fel a célra (a kültéri Nubila-állomás nem számít). Ha a legmelegebb pont eléri a maximumot, a fűtő szünetel, amíg a hő szétterül; ha 5 °C-kal a maximum fölé megy, a ventilátor is kiszellőztet. Ha 3 percig nincs friss mérés, a fűtő kikapcsol. Ha a Pi vagy a net kiesik, a Shelly 2 perc múlva magától lekapcsol.</p>
-        </details>
-        <details class="sub" id="live-box">
-          <summary>Élő nézet a családnak (link, belépés nélkül)</summary>
-          <p class="muted small">Egyszerű, telefonra szabott oldal: hőmérséklet, fűtés, a kötés állása. Csak nézni lehet, kapcsolni nem. Aki megkapja a linket, belépés nélkül látja; ha új linket kérsz, a régi megszűnik.</p>
-          <div id="live-link" class="small"></div>
-          <div class="row-btns"><button class="btn primary sm" id="live-new" type="button">Link létrehozása</button><button class="btn sm" id="live-copy" type="button" hidden>Másolás</button><button class="btn sm" id="live-off" type="button" hidden>Link megszüntetése</button></div>
-        </details>
+      <div class="card k-hero" id="k-hero"></div>
+      <div class="card" id="k-demold" hidden></div>
+      <div class="card" id="k-chart-card" hidden>
+        <div class="card-head"><h2>Grafikon</h2><span class="muted small klegend"><i class="lg-heat"></i>fűtés <i class="lg-fan"></i>ventilátor <i class="lg-now"></i>most</span></div>
+        <div class="chart-box k-chart"><canvas id="k-chart"></canvas></div>
       </div>
-
+      <div class="card" id="k-map"></div>
       <div class="card">
-        <div class="card-head"><h2>Fűtés</h2><button class="btn primary plug-btn" data-plug="futo" disabled>…</button></div>
-        <p class="muted small plug-status" data-plug="futo">Betöltés…</p>
-        <div class="card-head" style="margin-top:.8rem"><h2>Ventilátor</h2><button class="btn primary plug-btn" data-plug="venti" disabled>…</button></div>
-        <p class="muted small plug-status" data-plug="venti">Betöltés…</p>
+        <h2>Előzmények</h2>
+        <div class="table-wrap"><table id="k-hist"><thead><tr><th>Öntve</th><th>Kötés</th><th class="num">Db</th><th>Kiforgatva</th><th class="num">Kötési idő</th><th class="num">Érettség</th><th class="num">Min. hő</th></tr></thead><tbody></tbody></table></div>
+        <p class="muted small">Kötési idő: öntés vége → első kiforgatás. Érettség: a kiforgatáskori egyenértékű kor a küszöbhöz képest. Egy sorra kattintva megnyílik a grafikonja.</p>
       </div>
-
-      <div class="card">
-        <h2>Szenzorok most</h2>
-        <div id="sensor-cards" class="sensor-grid"></div>
-        <details class="sub">
-          <summary>Szenzorok beállítása (név, szerep, kalibrációs eltolás)</summary>
-          <div id="sensor-settings"></div>
-          <p class="muted small">Eltolás: a jeges vizes (0 °C) próbánál mért érték ellentettje. Ha a szenzor 0 °C-on 0,4 °C-ot mutat, az eltolás −0,4.</p>
-        </details>
-      </div>
-
-      <div class="card">
-        <div class="card-head"><h2>Kötések</h2><button class="btn primary" id="new-run-btn">Új kötés indítása</button></div>
-        <p class="muted small">Öntés végén indítsd el a kötést. Kiforgatáskor a kötésnél rögzítsd a raklapokat: mindegyik kap egy sorszámos címkét.</p>
-        <form id="run-form" class="sub" hidden>
-          <label>Név<input name="name" required maxlength="120" placeholder="pl. Hétfő, A csoport"></label>
-          <label>Keverés (opcionális)<select name="mix_id" id="run-mix"><option value="">—</option></select></label>
-          <fieldset><legend>Szenzorok</legend><div id="run-sensors" class="checks"></div></fieldset>
-          <label>Kiforgatási küszöb (egyenértékű kor, óra 20 °C-on)<input name="target_te_h" type="number" value="48" min="1" step="any"></label>
-          <label class="check"><input type="checkbox" name="auto" checked> A doboz fűtését ez a kötés vezérli automatikusan</label>
-          <label>Öntés vége (a kötés kezdete)<input name="started_at" type="datetime-local"></label>
-          <div class="row-btns"><button class="btn primary" type="submit">Indítás</button><button class="btn" type="button" id="run-cancel">Mégse</button></div>
-        </form>
-        <div id="runs"></div>
-      </div>
-      <p class="muted small explain">
-        A döntést a <b>legkevésbé érett próbatest</b> adja. Az <b>egyenértékű kor</b> azt mutatja, hány órát töltött volna a beton 20 °C-on (Arrhenius, Freiesleben Hansen). A Nurse–Saul (T₀ = −10 °C) összehasonlításként látszik; hidegben túl optimista. A küszöb addig becslés, amíg nincs laboros kalibráció.
-      </p>
     </section>
+
+    <dialog id="k-settings" class="dialog" aria-labelledby="k-settings-title">
+      <div class="card-head"><h2 id="k-settings-title">Kötés · beállítások</h2><button class="btn sm" type="button" data-act="close-settings">Bezárás</button></div>
+      <div id="k-settings-body"></div>
+    </dialog>
+    <dialog id="k-run-dialog" class="dialog" aria-labelledby="k-run-title">
+      <div class="card-head"><h2 id="k-run-title"></h2><button class="btn sm" type="button" onclick="this.closest('dialog').close()">Bezárás</button></div>
+      <div class="chart-box k-chart"><canvas id="k-run-chart"></canvas></div>
+    </dialog>
 
     <!-- RAKTÁR -->
     <section id="tab-raktar" class="tab" hidden>

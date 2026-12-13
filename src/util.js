@@ -44,3 +44,16 @@ export function localDateTime(d) {
 export function localTime(d) {
   return new Intl.DateTimeFormat('hu-HU', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
 }
+
+// Helyi (budapesti) nap + ÓÓ:PP → ISO idő (UTC), nyári/téli időszámítással.
+export function localToIso(day, hhmm) {
+  const fmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const off = (t) => {
+    const p = Object.fromEntries(fmt.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - t;
+  };
+  const guess = Date.parse(`${day}T${hhmm}:00Z`);
+  let t = guess - off(guess);
+  t = guess - off(t);
+  return new Date(t).toISOString();
+}

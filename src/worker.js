@@ -1,5 +1,5 @@
 import { computeMaturity, hoursToTarget, maturityInit, maturityAdd, maturityResult } from './maturity.js';
-import { TEMPLATES, PANEL_TEMPLATES, TZ, HttpError, bad, notFound, json, body, num, str, localDate, localDateTime } from './util.js';
+import { TEMPLATES, PANEL_TEMPLATES, TZ, HttpError, bad, notFound, json, body, num, str, localDate, localDateTime, localToIso } from './util.js';
 import { routeNap, HOURS_SQL, ensureBoxFree } from './napi.js';
 import { routeNow } from './now.js';
 import { BOX_DEFAULTS, cleanSettings, decide, phaseAt, PHASE_NAMES, coolStartMs } from './box.js';
@@ -243,7 +243,7 @@ async function routeApi(request, env, url, user) {
   const napRes = await routeNap(request, env, url, user, p, m);
   if (napRes) return napRes;
   if (p.startsWith('/api/now')) {
-    const nowRes = await routeNow(request, env, url, user, p, m, { runStatusMany, startBox, stopBox, boxState, createPallets, topUpPallet, getMeta });
+    const nowRes = await routeNow(request, env, url, user, p, m, { runStatusMany, startBox, stopBox, boxState, createPallets, topUpPallet, getMeta, defaultDemoldAt });
     if (nowRes) return nowRes;
   }
 
@@ -529,6 +529,26 @@ async function routeApi(request, env, url, user) {
 
   // --- Kötődoboz automatika ---
   if (p === '/api/box' && m === 'GET') return json(await boxState(db));
+  if (p === '/api/box/overview' && m === 'GET') return json(await boxOverview(db));
+  if (p === '/api/box/demold-default' && m === 'POST') {
+    const b = await body(request);
+    const t = str(b.time, 'időpont', { required: true, max: 5 });
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) bad('Érvénytelen időpont (ÓÓ:PP)');
+    await setMeta(db, 'demold_default', { time: t });
+    return json({ time: t });
+  }
+  if (p === '/api/sensors/layout' && m === 'POST') {
+    const b = await body(request);
+    const cur = (await getMeta(db, 'sensor_layout')) || {};
+    const id = str(b.sensor_id, 'szenzor', { required: true, max: 64 });
+    if (b.pos === null) delete cur[id];
+    else {
+      const c = (v, n) => num(v, n, { min: 0, max: 1 });
+      cur[id] = { x: c(b.pos?.x, 'x'), y: c(b.pos?.y, 'y'), z: c(b.pos?.z, 'z') };
+    }
+    await setMeta(db, 'sensor_layout', cur);
+    return json(cur);
+  }
   if (p === '/api/box/settings' && m === 'POST') {
     const b = await body(request);
     let s;
@@ -589,7 +609,9 @@ async function routeApi(request, env, url, user) {
   if (p === '/api/curing' && m === 'GET') {
     const { results } = await db.prepare(
       `SELECT r.*, (SELECT SUM(done_qty) FROM tasks WHERE run_id = r.id AND kind = 'ontes') AS poured_count,
-         (SELECT COALESCE(SUM(count),0) FROM pallet_parts WHERE run_id = r.id) AS demolded_count
+         (SELECT COALESCE(SUM(count),0) FROM pallet_parts WHERE run_id = r.id) AS demolded_count,
+         (SELECT MIN(demolded_at) FROM pallet_parts WHERE run_id = r.id) AS first_demold,
+         (SELECT MIN(te_at_demold) FROM pallets WHERE run_id = r.id) AS te_at_demold
        FROM curing_runs r ORDER BY (r.ended_at IS NULL) DESC, r.id DESC LIMIT 30`).all();
     return json(await runStatusMany(db, results, false));
   }
@@ -1019,6 +1041,10 @@ async function routeDevice(request, env, url) {
         };
         // Csak változáskor (vagy percenként) írjuk: a Pi 10 mp-enként jelent.
         const prev = await getMeta(db, `${key}_actual`);
+        if (next.on !== null && (!prev || prev.on !== next.on)) {
+          await db.prepare('INSERT INTO plug_log (plug, on_state, ts) VALUES (?,?,?)').bind(key, next.on ? 1 : 0, next.at).run()
+            .catch((e) => console.warn('plug_log', e));
+        }
         const same = prev && prev.on === next.on && prev.error === next.error &&
           Math.abs((prev.apower ?? 0) - (next.apower ?? 0)) < 20 && Date.now() - Date.parse(prev.at) < 60000;
         if (!same) await setMeta(db, `${key}_actual`, next);
@@ -1170,7 +1196,7 @@ async function boxTick(db) {
   }
   const d = decide({ s, startedAt: run.started_at, now, coolStartedAt: ctl.cool_started_at,
     rampStartedAt: ctl.ramp_started_at || null, rampBase: ctl.ramp_base ?? null, coolBase: ctl.cool_base ?? null,
-    air, heaterWasOn: !!heaterDesired?.on, fanWasOn: !!fanDesired?.on });
+    air, heaterWasOn: !!heaterDesired?.on, fanWasOn: !!fanDesired?.on, heaterChangedAt: heaterDesired?.at || null });
 
   if (!!heaterDesired?.on !== d.heater) await setMeta(db, 'heater_desired', { on: d.heater, at: nowIso, by: 'auto' });
   if (!!fanDesired?.on !== d.fan) await setMeta(db, 'fan_desired', { on: d.fan, at: nowIso, by: 'auto' });
@@ -1185,6 +1211,92 @@ async function boxTick(db) {
     ramp_started_at: ctl.ramp_started_at || null, ramp_base: ctl.ramp_base ?? null,
     cool_started_at: ctl.cool_started_at || null,
     sensors: Object.fromEntries(air.sensors.map((x) => [x.id, x.offset_c])),
+  };
+}
+
+// Alap kiforgatási idő: a beállított óra (alapból 08:00) a következő napon; ha az 8 órán belül
+// lenne, egy nappal később. Öntés lezárásakor erre áll az időre kért hűtés.
+async function defaultDemoldAt(db) {
+  const time = (await getMeta(db, 'demold_default'))?.time || '08:00';
+  const shift = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  let day = shift(localDate(new Date()), 1);
+  let iso = localToIso(day, time);
+  if (Date.parse(iso) < Date.now() + 8 * 3600000) { day = shift(day, 1); iso = localToIso(day, time); }
+  return iso;
+}
+
+// A Kötés fül egy hívásban: a doboz állapota, a dobozban lévő kötés idősorral, a fűtés/ventilátor
+// kapcsolásai, a tervezett célgörbe (a jövőre is) és az előrejelzés a kiforgatásra.
+async function boxOverview(db) {
+  const [box, ctl, s, demoldDefault, layout] = await Promise.all([boxState(db), getMeta(db, 'box_control'),
+    boxSettings(db), getMeta(db, 'demold_default'), getMeta(db, 'sensor_layout')]);
+  const runRow = box.active
+    ? await db.prepare('SELECT * FROM curing_runs WHERE id = ?').bind(box.run.id).first()
+    : await db.prepare('SELECT * FROM curing_runs WHERE ended_at IS NULL ORDER BY started_at DESC LIMIT 1').first();
+  const plugs = Object.fromEntries(await Promise.all(Object.values(PLUGS).map(async (k) => [k, await getMeta(db, `${k}_actual`)])));
+  const base = { box, plugs, settings: s, demold_default: demoldDefault?.time || '08:00', layout: layout || {} };
+  if (!runRow) return { ...base, run: null };
+
+  const run = await runStatus(db, runRow, true);
+  const { results: pour } = await db.prepare(
+    `SELECT template, SUM(done_qty) AS n FROM tasks WHERE run_id = ? AND kind = 'ontes' GROUP BY template`).bind(run.id).all();
+  const from = run.started_at;
+  const [{ results: log }, before] = await db.batch([
+    db.prepare('SELECT plug, on_state, ts FROM plug_log WHERE ts >= ? ORDER BY ts').bind(from),
+    db.prepare(`SELECT plug, on_state, ts FROM plug_log WHERE ts < ? AND id IN (SELECT MAX(id) FROM plug_log WHERE ts < ? GROUP BY plug)`).bind(from, from),
+  ]);
+  // Kapcsolási sávok: [from, to] amikor a fűtő / ventilátor be volt kapcsolva.
+  const bands = { heater: [], fan: [] };
+  for (const k of ['heater', 'fan']) {
+    let onSince = before.results.find((x) => x.plug === k)?.on_state ? from : null;
+    for (const e of log.filter((x) => x.plug === k)) {
+      if (e.on_state && !onSince) onSince = e.ts;
+      if (!e.on_state && onSince) { bands[k].push([onSince, e.ts]); onSince = null; }
+    }
+    if (onSince) bands[k].push([onSince, plugs[k]?.on ? new Date().toISOString() : (plugs[k]?.at || new Date().toISOString())]);
+  }
+
+  // Előrejelzés: a döntő szenzor mostani üteméből (a mostani hőmérséklettel) mikor éri el a küszöböt.
+  const now = Date.now();
+  const active = box.active && box.run?.id === run.id;
+  const coolStart = active && ctl?.cool_started_at ? Date.parse(ctl.cool_started_at)
+    : active && ctl?.cool_at ? coolStartMs(ctl.cool_at, s) : null;
+  const readyAt = run.ready ? now : run.hours_left !== null ? now + run.hours_left * 3600000 : null;
+  let progressAtCool = null;
+  if (coolStart && !run.ready && run.hours_left) {
+    const rate = (run.target_te_h - run.eq_age_h) / run.hours_left; // egyenértékű óra / óra
+    progressAtCool = Math.min(1, (run.eq_age_h + rate * Math.max(0, coolStart - now) / 3600000) / run.target_te_h);
+  } else if (run.ready) progressAtCool = 1;
+
+  // Célgörbe 10 percenként az automatika indulásától a tervezett végéig (cool_at), a jövő is.
+  const goal = [];
+  if (active) {
+    const end = ctl.cool_at ? Date.parse(ctl.cool_at) + 30 * 60000 : now + 2 * 3600000;
+    const autoFrom = Math.max(Date.parse(ctl.at), Date.parse(run.started_at));
+    for (let t = autoFrom; t <= end; t += 10 * 60000) {
+      const coolS = ctl.cool_started_at ? Date.parse(ctl.cool_started_at) : coolStart;
+      const cooling = coolS !== null && t >= coolS;
+      const rampOn = ctl.ramp_started_at ? t >= Date.parse(ctl.ramp_started_at) : t >= Date.parse(run.started_at) + s.delay_h * 3600000;
+      const g = phaseAt({ s, startedAt: run.started_at, now: t,
+        coolStartedAt: cooling ? new Date(coolS).toISOString() : null,
+        rampStartedAt: rampOn ? (ctl.ramp_started_at || new Date(Date.parse(run.started_at) + s.delay_h * 3600000).toISOString()) : null,
+        rampBase: ctl.ramp_base ?? null, coolBase: ctl.cool_base ?? (cooling ? s.hold_c : null) });
+      goal.push({ ts: new Date(t).toISOString(), g: g.target, phase: g.phase, future: t > now });
+    }
+  }
+  // A fázisok kezdete (múlt és terv), a fázissorhoz.
+  const phases = {};
+  for (const x of goal) if (!phases[x.phase]) phases[x.phase] = x.ts;
+  if (active) {
+    phases.varakozas = run.started_at;
+    if (ctl.ramp_started_at) phases.felfutes = ctl.ramp_started_at;
+    if (ctl.cool_started_at || coolStart) phases.hutes = ctl.cool_started_at || new Date(coolStart).toISOString();
+    if (ctl.cool_at) phases.kesz = ctl.cool_at;
+  }
+  return {
+    ...base, run: { ...run, poured: Object.fromEntries(pour.map((x) => [x.template, x.n])) }, bands, goal, phases,
+    forecast: { ready_at: readyAt ? new Date(readyAt).toISOString() : null, cool_start_at: coolStart ? new Date(coolStart).toISOString() : null,
+      demold_at: active ? ctl.cool_at || null : null, progress_at_cool: progressAtCool },
   };
 }
 

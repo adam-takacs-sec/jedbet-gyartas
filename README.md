@@ -59,6 +59,14 @@ Pi (jedbet_agent.py) ── HTTPS ───────┘  /device/readings, /d
 - Ehhez a Pi percenként mér (`SAMPLE_SEC=60`).
 - **Helyi tartalék:** a szerver minden `/device/plugs` válaszban elküldi az automatika beállításait (`local`); a Pi ezt elmenti (`/home/admin/jedbet-box.json`). Ha a szerver 30 mp-ig nem elérhető (nincs net, Cloudflare-hiba, kimerült D1-keret), a Pi ugyanazzal a logikával maga vezérli a dobozt a helyi mérésekből (hűtést nem csinál; 36 óra szerverkapcsolat nélkül leáll), és amint a szerver visszatér, átadja neki.
 
+## Kötés fül (public/kotes.js, GET /api/box/overview)
+
+- A doboz most: fázissor (múlt és terv időpontokkal), levegő, cél, beton, kötés %, fűtés/ventilátor (kézi kapcsolás rákattintva).
+- Kiforgatás: az öntés lezárásakor az időre kért hűtés az alap kiforgatási időre áll (`meta.demold_default`, alapból másnap 08:00; ha 8 órán belül lenne, egy nappal később). Előrejelzés: a döntő szenzor mostani üteméből mikor éri el a küszöböt, és hány % lesz a hűtés indulásakor.
+- Grafikon: szenzorok, célgörbe (a terv szaggatva a kiforgatásig), fűtés/ventilátor sávok a `plug_log` táblából (csak kapcsoláskor ír), kötés % a jobb tengelyen.
+- Doboz rajza: `meta.sensor_layout` (x bal→jobb, y elöl→hátul, z padló→plafon, 0–1), a Beállításokban állítható.
+- Fűtő: minimális be/ki idő (`min_cycle_min`, alapból 4 perc); a maximum miatti szünet után 2 °C-kal alatta indul újra. Biztonsági leállás ezt felülírja. (A Pi helyi tartalék-vezérlése még a régi logikát használja.)
+
 ## Élő nézet (családnak)
 
 - `https://doboz.jedbet.xyz/<kulcs>` (régi forma: `jedbet.xyz/device/elo?k=<kulcs>`): egyszerű, mobilra szabott, csak olvasható oldal (hőmérséklet, fűtés, kötés %, 6 órás grafikon), 30 mp-enként frissül.

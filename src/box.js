@@ -36,13 +36,14 @@ export const BOX_DEFAULTS = {
   hyst_c: 1,           // bekapcsolási hiszterézis
   cool_h: 1,           // hűtés hossza a küszöb elérése után
   cool_end_c: 12,      // a hűtés végén ennyi legyen a doboz levegője
+  min_cycle_min: 4,    // a fűtő legalább ennyi percig marad be/ki (ne kapcsolgasson); a biztonsági leállás ezt felülírja
 };
 export const STALE_MIN = 3;
 export const EMERGENCY_C = 5;  // max_air_c fölött ennyivel: ventilátor BE // ennél régebbi levegőmérés = nincs adat → fűtő KI
 
 const LIMITS = {
   delay_h: [0, 24], min_c: [0, 25], ramp_c_per_h: [1, 30], hold_c: [15, 45],
-  max_air_c: [25, 60], hyst_c: [0.2, 5], cool_h: [0, 6], cool_end_c: [0, 30],
+  max_air_c: [25, 60], hyst_c: [0.2, 5], cool_h: [0, 6], cool_end_c: [0, 30], min_cycle_min: [0, 30],
 };
 
 export function cleanSettings(b = {}, cur = BOX_DEFAULTS) {
@@ -88,7 +89,7 @@ export function phaseAt({ s, startedAt, now, coolStartedAt, rampStartedAt = null
  * @returns {{phase, target, air, air_min, air_max, heater:boolean, fan:boolean, reason:string}}
  */
 export function decide({ s, startedAt, now, coolStartedAt, rampStartedAt = null, rampBase = null, coolBase = null,
-  air, heaterWasOn, fanWasOn = false }) {
+  air, heaterWasOn, fanWasOn = false, heaterChangedAt = null }) {
   const { phase, target } = phaseAt({ s, startedAt, now, coolStartedAt, rampStartedAt, rampBase, coolBase });
   const fresh = air.filter((x) => Number.isFinite(x.temp) && now - Date.parse(x.ts) <= STALE_MIN * 60000);
   const r1 = (x) => Math.round(x * 10) / 10;
@@ -122,12 +123,21 @@ export function decide({ s, startedAt, now, coolStartedAt, rampStartedAt = null,
   if (hottest >= s.max_air_c + EMERGENCY_C) {
     return { ...base, heater: false, fan: true, reason: `Túlmelegedés: ${hottest} °C, szellőztet` };
   }
-  if (hottest >= s.max_air_c || (!heaterWasOn && hottest > s.max_air_c - 1)) {
+  // A szünet után csak 2 °C-kal a maximum alatt indul újra (1 °C-nál a ventilátoros fűtő percenként kapcsolgatott).
+  if (hottest >= s.max_air_c || (!heaterWasOn && hottest > s.max_air_c - 2)) {
     return { ...base, heater: false, fan: false, reason: `A legmelegebb pont ${hottest} °C, a fűtő szünetel, amíg a hő szétterül` };
   }
   let heater = heaterWasOn;
   if (coldest <= target - s.hyst_c) heater = true;
   else if (coldest >= target + 0.5) heater = false;
+  // Minimális be/ki idő: a normál termosztát-döntés csak min_cycle_min perc után válthat.
+  const minMs = (s.min_cycle_min ?? BOX_DEFAULTS.min_cycle_min) * 60000;
+  const since = heaterChangedAt ? now - Date.parse(heaterChangedAt) : Infinity;
+  if (heater !== heaterWasOn && since < minMs) {
+    const left = Math.ceil((minMs - since) / 60000);
+    return { ...base, heater: heaterWasOn, fan: false,
+      reason: `${heaterWasOn ? 'Fűt' : 'Nem fűt'} még kb. ${left} percig (minimális ${heaterWasOn ? 'be' : 'ki'} idő)` };
+  }
   return { ...base, heater, fan: false, reason: heater ? 'Fűt (a leghidegebb pont a cél alatt)' : 'A leghidegebb pont a célon, nem fűt' };
 }
 

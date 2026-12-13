@@ -852,9 +852,22 @@ async function loadWeather() {
     // Az előrejelzés külön, semleges jelzés.
     const fc = $('#st-forecast');
     fc.hidden = w.min_next_72h === null;
-    fc.textContent = w.min_next_72h !== null && w.min_next_72h < 0
-      ? `❄ Fagy várható (3 nap min. ${fmt(w.min_next_72h, 0)} °C)`
-      : `3 napos min. ${fmt(w.min_next_72h, 0)} °C`;
+    // Fagyjelzés a következő 3 napra (Open-Meteo előrejelzés, Bana): mikor lesz a leghidegebb.
+    const when = (t) => {
+      if (!t) return '';
+      const d = new Date(`${t}:00`), h = d.getHours();
+      const today = new Date(); today.setHours(0, 0, 0, 0);
+      const diff = Math.round((new Date(d).setHours(0, 0, 0, 0) - today) / 86400000);
+      const day = diff === 0 ? 'ma' : diff === 1 ? 'holnap' : ['vasárnap', 'hétfő', 'kedd', 'szerda', 'csütörtök', 'péntek', 'szombat'][d.getDay()];
+      const part = h < 6 ? 'hajnal' : h < 10 ? 'reggel' : h < 13 ? 'délelőtt' : h < 18 ? 'délután' : 'este';
+      return `${day} ${part}`;
+    };
+    const frost = w.min_next_72h !== null && w.min_next_72h < 0;
+    fc.textContent = frost
+      ? `❄ Fagy: ${when(w.min_at)}, ${fmt(w.min_next_72h, 0)} °C`
+      : `Fagymentes 3 napig · min. ${fmt(w.min_next_72h, 0)} °C`;
+    fc.title = `Előrejelzés (Bana, 3 nap): a leghidegebb ${fmt(w.min_next_72h, 1)} °C, ${when(w.min_at)} (${(w.min_at || '').replace('T', ' ')})`;
+    fc.className = 'pill' + (frost ? ' warn' : '');
   } catch {}
 }
 

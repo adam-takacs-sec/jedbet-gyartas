@@ -648,16 +648,22 @@ async function routeApi(request, env, url, user) {
     const [station, fc] = await Promise.all([
       fetchNubila(env),
       fetch(`https://api.open-meteo.com/v1/forecast?latitude=${SITE.lat}&longitude=${SITE.lon}` +
-        `&hourly=temperature_2m&forecast_days=3&timezone=${encodeURIComponent(TZ)}`,
+        `&hourly=temperature_2m&forecast_days=4&timezone=${encodeURIComponent(TZ)}`,
         { cf: { cacheTtl: 600, cacheEverything: true } }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ]);
-    const temps = fc?.hourly?.temperature_2m?.slice(0, 72) || [];
+    // A következő 72 óra (a mostani órától), helyi idő szerint; a legalacsonyabb érték és mikor lesz.
+    const nowLocal = localDate(new Date()) + 'T' + new Date().toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', hour12: false }) + ':00';
+    const hours = (fc?.hourly?.time || []).map((t, i) => ({ t, v: fc.hourly.temperature_2m[i] }))
+      .filter((x) => x.t >= nowLocal && Number.isFinite(x.v)).slice(0, 72);
+    const temps = hours.map((x) => x.v);
+    const minH = hours.length ? hours.reduce((a, x) => (x.v < a.v ? x : a)) : null;
     if (station.error && !temps.length) throw new HttpError(502, station.error);
     return json({
       station: station.error ? null : { ...station, history: undefined },
       station_error: station.error || null,
       token_expires: station.token_expires || null,
-      min_next_72h: temps.length ? Math.min(...temps) : null,
+      min_next_72h: minH ? minH.v : null,
+      min_at: minH ? minH.t : null, // helyi idő, pl. 2026-12-15T05:00
     });
   }
 

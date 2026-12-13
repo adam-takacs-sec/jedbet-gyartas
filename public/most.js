@@ -62,7 +62,8 @@ function renderNext(d) {
         <div class="step-main"><div><div class="step-kicker">Kiforgatható</div>
           <div class="step-title">${what}</div>
           <div class="muted small">Öntve ${fmtDay(r.started_at)} · ${age} órája · elérte a küszöböt${frost}</div></div>
-          <button class="btn success step-btn" data-act="demold" data-run="${r.id}" type="button">Kiforgatás</button></div></div>`);
+          <button class="btn success step-btn" data-act="demold" data-run="${r.id}" type="button">Kiforgatás</button></div>
+        <div class="muted small step-note">Utána indíthatod az új öntést.</div></div>`);
     } else {
       const pct = Math.round(r.progress * 100);
       cards.push(`<div class="card step step-run">
@@ -70,10 +71,11 @@ function renderNext(d) {
           <div class="step-title">${what}</div>
           <div class="muted small">Öntve ${fmtDay(r.started_at)} · ${age} órája${r.hours_left !== null ? ` · kb. <b>${fmt(r.hours_left, 0)} óra</b> múlva forgatható ki` : ''}${frost}</div>
           <div class="bar"><i style="width:${pct}%"></i></div></div>
-          <button class="btn ghost sm" data-act="demold" data-run="${r.id}" type="button">Kiforgatás most</button></div></div>`);
+          <button class="btn ghost sm" data-act="demold" data-run="${r.id}" type="button">Kiforgatás most</button></div>
+        <div class="muted small step-note">Új öntés a kiforgatás után indítható (egy doboz van).</div></div>`);
     }
   }
-  if (!d.pour) {
+  if (!d.pour && !ready.length) {
     cards.push(`<div class="card step ${ready.length ? 'step-quiet' : 'step-idle'}">
       <div class="step-main"><div><div class="step-kicker">${ready.length ? 'Utána' : 'Következő'}</div>
         <div class="step-title">Öntés</div>
@@ -92,8 +94,6 @@ async function onNextClick(e) {
   if (!b) return;
   const act = b.dataset.act;
   if (act === 'pour-start') {
-    const left = st.data.runs.filter((r) => sumObj(r.remaining) > 0);
-    if (left.length && !confirm(`A dobozban még bent van: ${left.map((r) => breakdown(r.remaining)).join('; ')}.\nElőbb forgasd ki. Mégis indítod az öntést?`)) return;
     b.disabled = true;
     try { await api('/api/now/pour-start', { method: 'POST', body: {} }); toast('Öntés elindítva'); }
     finally { b.disabled = false; }

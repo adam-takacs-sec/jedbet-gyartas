@@ -2,7 +2,7 @@
 //   reggel: kiforgatás (a kötésből javasolt raklapokkal) → öntés indítása → öntés kész (darab mintánként)
 //   → ebből magától indul a kötés és a doboz automatikája.
 import { TEMPLATES, PANEL_TEMPLATES, bad, json, body, num, localDate, localDateTime } from './util.js';
-import { createRun } from './napi.js';
+import { createRun, ensureBoxFree } from './napi.js';
 
 export const ELEMENT_VALUE_FT = 6000;      // egy öntött elem értéke
 export const WEEK_GOAL_FT = 750000;        // heti cél
@@ -82,6 +82,7 @@ export async function routeNow(request, env, url, user, p, m, h) {
   if (p === '/api/now/pour-start' && m === 'POST') {
     const b = await body(request);
     if (await openPour(db)) bad('Már folyik egy öntés. Előbb zárd le.');
+    await ensureBoxFree(db);
     const at = b.at ? new Date(b.at) : new Date();
     if (Number.isNaN(at.getTime()) || at > new Date(Date.now() + 5 * 60000)) bad('Érvénytelen kezdési idő');
     const day = localDate(at);
@@ -125,6 +126,7 @@ export async function routeNow(request, env, url, user, p, m, h) {
     const panels = counts.filter(([x]) => !isPost(x)).reduce((a, [, n]) => a + n, 0);
     const posts = total - panels;
     const name = `${localDateTime(end).slice(5).trim()} · ${[panels && `${panels} panel`, posts && `${posts} oszlop`].filter(Boolean).join(' + ')}`;
+    if (b.curing !== false) await ensureBoxFree(db, { close: true });
     const runId = b.curing === false ? null : await createRun(db, { name, startedAt: end.toISOString(), target: 48 });
 
     // A futó feladat kapja a fő (legnagyobb) mintát; a többi mintához a mai tervezett öntést használjuk, ha van, különben új sor.
@@ -149,15 +151,6 @@ export async function routeNow(request, env, url, user, p, m, h) {
           .bind(t.day, tpl, n, t.started_at, end.toISOString(), runId, t.day));
       }
     });
-    // Egy doboz van: kiforgatáskor kiürül, öntéskor megtelik. A régebbi, már teljesen kiforgatott,
-    // de nyitva maradt kötéseket lezárjuk, hogy ne maradjanak a listában.
-    if (runId) {
-      stmts.push(db.prepare(`UPDATE curing_runs SET ended_at = ? WHERE ended_at IS NULL AND id != ?
-        AND (SELECT COALESCE(SUM(done_qty),0) FROM tasks WHERE run_id = curing_runs.id AND kind = 'ontes') > 0
-        AND (SELECT COALESCE(SUM(panel_count),0) FROM pallets WHERE run_id = curing_runs.id)
-          >= (SELECT COALESCE(SUM(done_qty),0) FROM tasks WHERE run_id = curing_runs.id AND kind = 'ontes')`)
-        .bind(end.toISOString(), runId));
-    }
     await db.batch(stmts);
     let auto = false;
     if (runId && b.auto !== false) { await h.startBox(db, runId, user.email); auto = true; }

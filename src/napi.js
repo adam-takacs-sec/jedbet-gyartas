@@ -111,6 +111,31 @@ async function getTask(db, id) {
   return t;
 }
 
+// Egy kötődoboz van: kiforgatáskor kiürül, öntéskor megtelik. Egyszerre csak egy nyitott kötés lehet.
+// Ha egy nyitott kötésben még van kiforgatatlan elem, nem indulhat új; a már kiürült nyitott
+// kötéseket close = true esetén lezárjuk.
+export async function boxOccupant(db) {
+  const { results } = await db.prepare(
+    `SELECT r.id, r.name,
+       (SELECT COALESCE(SUM(done_qty),0) FROM tasks WHERE run_id = r.id AND kind = 'ontes') AS poured,
+       (SELECT COALESCE(SUM(panel_count),0) FROM pallets WHERE run_id = r.id) AS out
+     FROM curing_runs r WHERE r.ended_at IS NULL ORDER BY r.started_at`).all();
+  // Darabszám nélküli (kézzel indított) kötés addig foglalt, amíg nincs belőle raklap.
+  const busy = results.filter((x) => (x.poured > 0 ? x.out < x.poured : x.out === 0));
+  return { busy, empty: results.filter((x) => !busy.includes(x)) };
+}
+export async function ensureBoxFree(db, { close = false } = {}) {
+  const { busy, empty } = await boxOccupant(db);
+  if (busy.length) {
+    const x = busy[0];
+    bad(`A dobozban még bent van: ${x.name}${x.poured ? ` (${x.poured - x.out} db)` : ''}. Előbb rögzítsd a kiforgatást.`);
+  }
+  if (close && empty.length) {
+    await db.prepare(`UPDATE curing_runs SET ended_at = ? WHERE ended_at IS NULL AND id IN (${empty.map(() => '?').join(',')})`)
+      .bind(new Date().toISOString(), ...empty.map((x) => x.id)).run();
+  }
+}
+
 export async function createRun(db, { name, startedAt, target }) {
   const { results: sensors } = await db.prepare('SELECT id FROM sensors WHERE active = 1').all();
   if (!sensors.length) bad('Nincs aktív szenzor a kötéshez. Zárd le kötés nélkül, vagy kapcsolj be egy szenzort.');
@@ -381,6 +406,7 @@ export async function routeNap(request, env, url, user, p, m) {
     if (t.kind === 'ontes' && done > 0 && !t.run_id) {
       const curing = b.curing ?? 'new';
       if (curing === 'new') {
+        await ensureBoxFree(db, { close: true });
         const name = `${t.template} · ${done} db · ${localDateTime(end)}`;
         runId = await createRun(db, { name, startedAt: end.toISOString(), target: num(b.target_te_h, 'küszöb', { min: 1, max: 2000, def: 48 }) });
       } else if (curing !== 'none') {

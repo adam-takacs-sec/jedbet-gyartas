@@ -632,3 +632,4 @@ label .lbl { display: block; }
 .step-grow { flex: 1 1 320px; min-width: 0; }
 .step-grow .bar { max-width: 520px; }
 #tab-raktar .search { margin: 0 0 16px; padding: 0; max-width: none; }
+.step-note { margin-top: 10px; }

@@ -1,6 +1,6 @@
 import { computeMaturity, hoursToTarget, maturityInit, maturityAdd, maturityResult } from './maturity.js';
 import { TEMPLATES, PANEL_TEMPLATES, TZ, HttpError, bad, notFound, json, body, num, str, localDate, localDateTime } from './util.js';
-import { routeNap, HOURS_SQL } from './napi.js';
+import { routeNap, HOURS_SQL, ensureBoxFree } from './napi.js';
 import { routeNow } from './now.js';
 import { BOX_DEFAULTS, cleanSettings, decide, phaseAt, PHASE_NAMES, coolStartMs } from './box.js';
 import { livePage } from './live.js';
@@ -601,6 +601,7 @@ async function routeApi(request, env, url, user) {
     if (known.results.length !== ids.length) bad('Ismeretlen szenzor');
     const started = b.started_at ? new Date(b.started_at) : new Date();
     if (Number.isNaN(started.getTime())) bad('Érvénytelen kezdési idő');
+    await ensureBoxFree(db, { close: true });
     const row = await db.prepare(
       `INSERT INTO curing_runs (name, mix_id, sensor_ids, started_at, target_te_h, note)
        VALUES (?,?,?,?,?,?) RETURNING id`)
